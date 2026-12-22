@@ -8,15 +8,19 @@ import java.awt.datatransfer.DataFlavor;
 import java.awt.datatransfer.StringSelection;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 @Component
 public class RobotActionExecutor {
 
     private Robot robot;
     private final RpaContextManager contextManager;
+    private final WindowsKeyTyper keyTyper;
 
-    public RobotActionExecutor(RpaContextManager contextManager) {
+    public RobotActionExecutor(RpaContextManager contextManager, WindowsKeyTyper keyTyper) {
         this.contextManager = contextManager;
+        this.keyTyper = keyTyper;
         try {
             if (!GraphicsEnvironment.isHeadless()) {
                 this.robot = new Robot();
@@ -35,6 +39,52 @@ public class RobotActionExecutor {
         robot.mousePress(InputEvent.BUTTON1_DOWN_MASK);
         sleep(60);
         robot.mouseRelease(InputEvent.BUTTON1_DOWN_MASK);
+    }
+
+    /** False on the headless master server: it has no screen to click on. */
+    public boolean isAvailable() {
+        return robot != null;
+    }
+
+    public void rightClick(int x, int y) {
+        if (robot == null) return;
+        robot.mouseMove(x, y);
+        rightClickHere();
+    }
+
+    private void rightClickHere() {
+        robot.mousePress(InputEvent.BUTTON3_DOWN_MASK);
+        sleep(60);
+        robot.mouseRelease(InputEvent.BUTTON3_DOWN_MASK);
+    }
+
+    public void doubleClick(int x, int y) {
+        if (robot == null) return;
+        mouseClick(x, y);
+        sleep(80);
+        mouseClick(x, y);
+    }
+
+    /** Holds every key but the last, presses the last, then releases all of them. */
+    private void combo(int... keys) {
+        int pressed = 0;
+        try {
+            for (int key : keys) {
+                robot.keyPress(key);
+                pressed++;
+                sleep(50);
+            }
+            sleep(50);
+        } finally {
+            while (pressed > 0) robot.keyRelease(keys[--pressed]);
+        }
+    }
+
+    /** Types without the clipboard, for Citrix sessions that block paste. */
+    public void typeKeyByKey(String text, BooleanSupplier keepGoing) {
+        if (robot == null || text == null) return;
+        if (keyTyper.isSupported()) keyTyper.type(text, keepGoing);
+        else typeKeyboardDirect(text);
     }
 
     public void pasteText(String text) {
@@ -91,13 +141,29 @@ public class RobotActionExecutor {
 
     public void focusWindowOS(String titleKeyword) {
         if (robot == null) return;
+        System.out.println("[*] Attempting OS Focus on window matching: " + titleKeyword);
+        activateFirst("$_.MainWindowTitle -like '*" + titleKeyword.replace("'", "''") + "*'");
+    }
+
+    /**
+     * Brings the published Citrix app to the front by process, not by title: its
+     * title can be the same as a local Chrome window.
+     */
+    public void focusCitrixWindow() {
+        if (robot == null) return;
+        System.out.println("[*] Attempting OS Focus on the Citrix app window");
+        activateFirst("($_.ProcessName -in 'wfica32','CDViewer') -and $_.MainWindowHandle -ne 0");
+    }
+
+    private void activateFirst(String filter) {
         try {
-            System.out.println("[*] Attempting OS Focus on window matching: " + titleKeyword);
-            String psCommand = "$w = Get-Process | Where-Object { $_.MainWindowTitle -like '*" + titleKeyword + "*' } | Select-Object -First 1; " +
+            String psCommand = "$w = Get-Process | Where-Object { " + filter + " } | Select-Object -First 1; " +
                     "if ($w) { $wshell = New-Object -ComObject wscript.shell; $wshell.AppActivate($w.Id) }";
             ProcessBuilder pb = new ProcessBuilder("powershell", "-NoProfile", "-NonInteractive", "-Command", psCommand);
-            pb.start();
-            sleep(600);
+            // Wait for PowerShell to finish, so the next step never runs before the window is in front
+            Process process = pb.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+            if (!process.waitFor(5, TimeUnit.SECONDS)) process.destroy();
+            sleep(300);
         } catch (Exception e) {
             System.err.println("[-] Failed to focus window: " + e.getMessage());
         }
@@ -264,8 +330,10 @@ public class RobotActionExecutor {
         }
     }
 
-    public void executeSpecialAction(String actionName) {
-        if (robot == null || actionName == null) return;
+    /** @return false when the action does not exist, so the caller can report it */
+    public boolean executeSpecialAction(String actionName) {
+        if (robot == null) return true;
+        if (actionName == null) return false;
         switch (actionName.toUpperCase()) {
             case "MAXIMIZE_WINDOW":
             case "FORCE_MAXIMIZE_FRENCH":
@@ -431,7 +499,27 @@ public class RobotActionExecutor {
                 robot.keyPress(KeyEvent.VK_CONTROL); robot.keyPress(KeyEvent.VK_F5);
                 robot.keyRelease(KeyEvent.VK_F5); robot.keyRelease(KeyEvent.VK_CONTROL);
                 break;
+            case "CTRL_S": combo(KeyEvent.VK_CONTROL, KeyEvent.VK_S); break;
+            case "CTRL_R": combo(KeyEvent.VK_CONTROL, KeyEvent.VK_R); break;
+            case "CTRL_F": combo(KeyEvent.VK_CONTROL, KeyEvent.VK_F); break;
+            case "CTRL_T": combo(KeyEvent.VK_CONTROL, KeyEvent.VK_T); break;
+            case "CTRL_J": combo(KeyEvent.VK_CONTROL, KeyEvent.VK_J); break;
+            case "CTRL_SHIFT_T": combo(KeyEvent.VK_CONTROL, KeyEvent.VK_SHIFT, KeyEvent.VK_T); break;
+            case "SHIFT_TAB": combo(KeyEvent.VK_SHIFT, KeyEvent.VK_TAB); break;
+            case "WIN_D": combo(KeyEvent.VK_WINDOWS, KeyEvent.VK_D); break;
+            case "F5_REFRESH": combo(KeyEvent.VK_F5); break;
+            case "BACKSPACE": combo(KeyEvent.VK_BACK_SPACE); break;
+            case "DELETE_KEY": combo(KeyEvent.VK_DELETE); break;
+            case "ARROW_DOWN": combo(KeyEvent.VK_DOWN); break;
+            case "ARROW_UP": combo(KeyEvent.VK_UP); break;
+            case "PAGE_DOWN": combo(KeyEvent.VK_PAGE_DOWN); break;
+            case "PAGE_UP": combo(KeyEvent.VK_PAGE_UP); break;
+            case "RIGHT_CLICK": rightClickHere(); break;
+            case "FOCUS_CITRIX": focusCitrixWindow(); break;
+            default:
+                return false;
         }
+        return true;
     }
 
     private void sleep(long ms) {

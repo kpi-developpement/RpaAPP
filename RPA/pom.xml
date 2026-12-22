@@ -64,6 +64,12 @@
 			<artifactId>jnativehook</artifactId>
 			<version>2.2.2</version>
 		</dependency>
+		<!-- JNA: real key presses for Citrix sessions that block paste -->
+		<dependency>
+			<groupId>net.java.dev.jna</groupId>
+			<artifactId>jna</artifactId>
+			<version>5.14.0</version>
+		</dependency>
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-test</artifactId>

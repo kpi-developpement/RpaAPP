@@ -74,6 +74,8 @@ public class RpaDtos {
         private double totalQueueWaitSeconds;
         private int progressPercent;
         private int queueSize;
+        /** Last step that could not run as configured; empty when all went well. */
+        private String lastError;
         private List<QueueItemDto> queue;
     }
 }

@@ -1,13 +1,14 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { webApi, getRobotBaseUrl, setRobotBaseUrl } from "@/services/webApi";
+import { webApi, getRobotBaseUrl, setRobotBaseUrl, hasChosenRobot, findRobotOnThisPc } from "@/services/webApi";
 import { Template, PlaybackStatus } from "@/types";
 import { useWebAuth } from "@/contexts/WebAuthContext";
 import InteractiveBackground from "@/components/animations/InteractiveBackground";
 import SymbioteButton from "@/components/ui/SymbioteButton";
-import HoloCard3D from "@/components/ui/HoloCard3D";
+import TimingToggle from "@/components/ui/TimingToggle";
+import WorkflowCard from "@/components/web/WorkflowCard";
 import CyberHUDTelemetry from "@/components/ui/CyberHUDTelemetry";
 import Odometer from "@/components/ui/Odometer";
 import Sparkline from "@/components/ui/Sparkline";
@@ -15,7 +16,7 @@ import {
   Play, Pause, Square, Cpu, Layers, Activity, LogOut, Globe, Clock, 
   CheckCircle2, UserPlus, Send, X, Users, LayoutDashboard, Search, 
   Server, Trash2, Sparkles, RefreshCw, Timer, ListOrdered, Database,
-  SlidersHorizontal, Terminal, ShieldAlert, Zap
+  Monitor, SlidersHorizontal, Terminal, ShieldAlert, Zap
 } from "lucide-react";
 
 export default function OrchestratorDashboard() {
@@ -42,6 +43,16 @@ export default function OrchestratorDashboard() {
   const [selectedTargetUsers, setSelectedTargetUsers] = useState<string[]>([]);
   const [isDispatching, setIsDispatching] = useState(false);
 
+  const usersByTemplate = useMemo(() => {
+    const byName = new Map<string, string[]>();
+    if (!isAdmin) return byName;
+    for (const t of allSystemTemplates) {
+      if (!t.ownerUsername || t.ownerUsername.toLowerCase() === "admin") continue;
+      byName.set(t.name, [...(byName.get(t.name) ?? []), t.ownerUsername]);
+    }
+    return byName;
+  }, [allSystemTemplates, isAdmin]);
+
   // Sparkline activity simulated trend data
   const templateSparklineData = useMemo(() => [4, 6, 8, 7, 9, 12, 11, 14, 15, templates.length || 6], [templates.length]);
   const queueSparklineData = useMemo(() => [0, 1, 0, 2, 1, 0, 3, 2, 1, playbackStatus?.queue?.length || 0], [playbackStatus?.queue?.length]);
@@ -51,9 +62,34 @@ export default function OrchestratorDashboard() {
     setTimeout(() => setToastMessage(null), 4500);
   };
 
+  const [isFindingPc, setIsFindingPc] = useState(false);
+
+  const targetThisPc = useCallback(async (): Promise<boolean> => {
+    setIsFindingPc(true);
+    try {
+      const url = await findRobotOnThisPc();
+      if (!url) return false;
+      setRobotBaseUrl(url);
+      setRobotUrlInput(url);
+      return true;
+    } finally {
+      setIsFindingPc(false);
+    }
+  }, []);
+
+  // A robot chosen earlier is kept; otherwise use the one on this PC when there is one
   useEffect(() => {
     setRobotUrlInput(getRobotBaseUrl());
-  }, []);
+    if (user && !hasChosenRobot()) targetThisPc();
+  }, [user, targetThisPc]);
+
+  const handleUseThisPc = async () => {
+    showToast(
+      (await targetThisPc())
+        ? "ROBOT TARGET -> THIS PC"
+        : "No robot found on this PC. Start the updated NexusRPA robot here, then try again."
+    );
+  };
 
   const loadData = useCallback(async () => {
     if (!user) return;
@@ -80,28 +116,40 @@ export default function OrchestratorDashboard() {
 
   useEffect(() => {
     if (!user) return;
-    let isTabActive = true;
-    const onVisChange = () => { isTabActive = !document.hidden; };
-    document.addEventListener("visibilitychange", onVisChange);
+    let timer: ReturnType<typeof setTimeout>;
+    let cancelled = false;
 
+    // The next request is planned only after the last one ended, so an offline PC can't pile them up
     const pollStatus = async () => {
-      if (!isTabActive) return;
-      try {
-        const status = await webApi.getPlaybackStatus();
-        setPlaybackStatus(status);
-        setRobotOnline(true);
-      } catch (e) {
-        setRobotOnline(false);
-        setPlaybackStatus(null);
+      let delay = 1500;
+      if (!document.hidden) {
+        try {
+          const status = await webApi.getPlaybackStatus();
+          if (cancelled) return;
+          setPlaybackStatus(status);
+          setRobotOnline(true);
+          if (status.playing) delay = 750;
+        } catch {
+          if (cancelled) return;
+          setRobotOnline(false);
+          setPlaybackStatus(null);
+          delay = 3000;
+        }
       }
+      timer = setTimeout(pollStatus, delay);
     };
     pollStatus();
-    const interval = setInterval(pollStatus, 750);
     return () => {
-      clearInterval(interval);
-      document.removeEventListener("visibilitychange", onVisChange);
+      cancelled = true;
+      clearTimeout(timer);
     };
-  }, [user]);
+  }, [user, robotUrlInput]);
+
+  // Tell the operator when a step did not run as configured
+  const lastError = playbackStatus?.lastError || "";
+  useEffect(() => {
+    if (lastError) showToast(lastError);
+  }, [lastError]);
 
   const formatTimeEta = (seconds?: number) => {
     if (!seconds || seconds <= 0) return "00m 00s";
@@ -120,7 +168,7 @@ export default function OrchestratorDashboard() {
     loadData();
   };
 
-  const handlePlayOrEnqueue = async (name: string) => {
+  const launch = async (name: string) => {
     if (!robotOnline) {
       alert("Target Robot Machine is offline! Verify the Robot PC IP in the top bar.");
       return;
@@ -138,6 +186,13 @@ export default function OrchestratorDashboard() {
       alert("Failed to trigger automation on target robot.");
     }
   };
+
+  // Stable identities, so the workflow cards stay memoized while a run is counting down
+  const launchRef = useRef(launch);
+  useEffect(() => {
+    launchRef.current = launch;
+  });
+  const handleLaunch = useCallback((name: string) => launchRef.current(name), []);
 
   const handleCancelQueuedJob = async (jobId: string) => {
     try {
@@ -212,6 +267,14 @@ export default function OrchestratorDashboard() {
     }
   };
 
+  const openDispatch = useCallback(
+    (template: Template) => {
+      setDispatchTemplate(template);
+      setSelectedTargetUsers(usersByTemplate.get(template.name) ?? []);
+    },
+    [usersByTemplate]
+  );
+
   const handlePause = async () => { await webApi.pausePlayback(); };
   const handleResume = async () => { await webApi.resumePlayback(); };
   const handleStop = async () => { await webApi.stopPlayback(); };
@@ -231,13 +294,6 @@ export default function OrchestratorDashboard() {
     }
     return true;
   });
-
-  const getUsersHavingTemplate = (templateName: string): string[] => {
-    if (!isAdmin) return [];
-    return allSystemTemplates
-      .filter((t) => t.name === templateName && t.ownerUsername && t.ownerUsername.toLowerCase() !== "admin")
-      .map((t) => t.ownerUsername!);
-  };
 
   return (
     <div className="web-root">
@@ -304,7 +360,7 @@ export default function OrchestratorDashboard() {
               value={robotUrlInput}
               onChange={(e) => setRobotUrlInput(e.target.value)}
               className="web-node-input"
-              placeholder="http://10.10.10.50:8226"
+              placeholder="http://10.10.10.50:9833"
             />
             <button
               type="button"
@@ -314,6 +370,16 @@ export default function OrchestratorDashboard() {
             >
               <Zap size={10} />
               <span>SYNC</span>
+            </button>
+            <button
+              type="button"
+              className="web-node-sync-btn"
+              onClick={handleUseThisPc}
+              disabled={isFindingPc}
+              title="Run the workflows on the PC you are using now"
+            >
+              <Monitor size={10} />
+              <span>{isFindingPc ? "SEARCHING..." : "THIS PC"}</span>
             </button>
           </div>
 
@@ -555,6 +621,8 @@ export default function OrchestratorDashboard() {
               </div>
             )}
 
+            <TimingToggle className="web-tab-item" />
+
             <SymbioteButton variant="outline" onClick={loadData}>
               <RefreshCw size={13} /> REFRESH
             </SymbioteButton>
@@ -574,134 +642,20 @@ export default function OrchestratorDashboard() {
             >
               {filteredTemplates.map((template) => {
                 const isMacro = template.name.startsWith("PROC_");
-                const stepsList = template.steps || [];
-                const duration = stepsList.reduce((acc, s) => acc + (s.delay || 0), 0);
-                const assignedTo = getUsersHavingTemplate(template.name);
-                const previewSteps = stepsList.slice(0, 3);
-
+                const duration = (template.steps || []).reduce((acc, step) => acc + (step.delay || 0), 0);
                 return (
-                  <HoloCard3D
+                  <WorkflowCard
                     key={template.id || template.name}
+                    template={template}
                     isMacro={isMacro}
-                    glowColor={isMacro ? "rgba(14, 165, 233, 0.4)" : "rgba(37, 99, 235, 0.45)"}
-                  >
-                    <div>
-                      {/* CARD HEADER */}
-                      <div className="web-card-header">
-                        <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-                          <div className={`web-card-icon ${isMacro ? "macro" : "seq"}`}>
-                            {isMacro ? <Layers size={20} /> : <Cpu size={20} />}
-                          </div>
-                          <div>
-                            <span
-                              style={{
-                                fontSize: "0.65rem",
-                                fontWeight: 800,
-                                fontFamily: "'JetBrains Mono', monospace",
-                                color: isMacro ? "#0284c7" : "#2563eb",
-                                letterSpacing: "0.6px",
-                              }}
-                            >
-                              {isMacro ? "SUB-ROUTINE MACRO" : "PRIMARY WORKFLOW"}
-                            </span>
-                            <div style={{ fontSize: "0.68rem", color: "#64748b", fontFamily: "'JetBrains Mono', monospace" }}>
-                              TEMPLATE ID: #{template.id || "SYS"}
-                            </div>
-                          </div>
-                        </div>
-
-                        {isAdmin && (
-                          <SymbioteButton
-                            variant="outline"
-                            onClick={() => {
-                              setDispatchTemplate(template);
-                              setSelectedTargetUsers(assignedTo);
-                            }}
-                          >
-                            <Send size={12} /> DISPATCH
-                          </SymbioteButton>
-                        )}
-                      </div>
-
-                      {/* CARD TITLE */}
-                      <h3 className="web-card-title" title={template.name}>
-                        {template.name}
-                      </h3>
-
-                      {/* META BADGES */}
-                      <div className="web-card-meta">
-                        <span className="web-meta-pill">
-                          <CheckCircle2 size={13} color="#2563eb" /> {stepsList.length} Steps
-                        </span>
-                        <span className="web-meta-pill">
-                          <Clock size={13} color="#0284c7" /> ~{formatTimeEta(duration)}
-                        </span>
-                      </div>
-
-                      {/* STEP TELEMETRY PREVIEW */}
-                      <div className="web-step-preview-box">
-                        <div style={{ fontSize: "0.62rem", fontWeight: 800, color: "#2563eb", fontFamily: "'JetBrains Mono', monospace", marginBottom: "3px" }}>
-                          // EXECUTION TRACE
-                        </div>
-                        {previewSteps.map((st, sIdx) => (
-                          <div key={sIdx} className="web-step-preview-row">
-                            <span>
-                              [{String(sIdx + 1).padStart(2, "0")}]{" "}
-                              {st.type === "CLICK" ? `CLICK(${st.xCoordinate}, ${st.yCoordinate})` : st.actionName}
-                            </span>
-                            <span style={{ color: "#2563eb", fontWeight: 800 }}>{st.delay}s</span>
-                          </div>
-                        ))}
-                        {stepsList.length > 3 && (
-                          <div style={{ fontSize: "0.65rem", color: "#64748b", fontFamily: "'JetBrains Mono', monospace", marginTop: "2px" }}>
-                            + {stepsList.length - 3} additional action frames...
-                          </div>
-                        )}
-                      </div>
-
-                      {/* ASSIGNED OPERATORS LIST */}
-                      {isAdmin && (
-                        <div className="web-assigned-users">
-                          <span style={{ fontSize: "0.66rem", color: "#2563eb", fontWeight: 800, fontFamily: "'JetBrains Mono', monospace" }}>
-                            AUTHORIZED OPERATORS:
-                          </span>
-                          <div style={{ display: "flex", flexWrap: "wrap", gap: "4px", justifyContent: "flex-end" }}>
-                            {assignedTo.length === 0 ? (
-                              <span style={{ fontSize: "0.68rem", color: "#64748b", fontFamily: "'JetBrains Mono', monospace" }}>
-                                Administrator Exclusive
-                              </span>
-                            ) : (
-                              assignedTo.map((u) => (
-                                <span key={u} className="web-user-chip">
-                                  {u}
-                                </span>
-                              ))
-                            )}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* LAUNCH TRIGGER BUTTON */}
-                    <SymbioteButton
-                      variant={isMacro ? "emerald" : "blue"}
-                      onClick={() => handlePlayOrEnqueue(template.name)}
-                      disabled={!robotOnline}
-                      style={{ width: "100%" }}
-                    >
-                      {!robotOnline ? (
-                        <>ROBOT DISCONNECTED</>
-                      ) : isRobotBusy ? (
-                        <>
-                          <Timer size={15} /> ENQUEUE (STARTS IN ~{formatTimeEta(totalWaitSeconds)})
-                        </>
-                      ) : (
-                        <>
-                          <Play size={15} fill="currentColor" /> LAUNCH ON DESKTOP
-                        </>
-                      )}
-                    </SymbioteButton>
-                  </HoloCard3D>
+                    isAdmin={isAdmin}
+                    assignedTo={(usersByTemplate.get(template.name) ?? []).join(",")}
+                    durationLabel={formatTimeEta(duration)}
+                    robotOnline={robotOnline}
+                    waitLabel={isRobotBusy ? formatTimeEta(totalWaitSeconds) : null}
+                    onDispatch={openDispatch}
+                    onLaunch={handleLaunch}
+                  />
                 );
               })}
             </motion.div>

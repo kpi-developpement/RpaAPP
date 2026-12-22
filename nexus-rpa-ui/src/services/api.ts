@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { Template, Step, PlaybackStatus } from '../types';
+import { isExactTiming } from './runSettings';
 
 const API_BASE_URL = 'http://localhost:9833/api/v1/rpa';
 
@@ -28,11 +29,13 @@ export const rpaApi = {
     await axios.delete(`${API_BASE_URL}/templates/${templateId}`);
   },
   playTemplate: async (templateName: string): Promise<string> => {
-    const response = await axios.post(`${API_BASE_URL}/play/${templateName}`);
+    const response = await axios.post(`${API_BASE_URL}/play/${encodeURIComponent(templateName)}`, null, {
+      params: { exactTiming: isExactTiming() },
+    });
     return response.data;
   },
   playBatchTemplate: async (templateName: string, filePaths: string[]): Promise<string> => {
-    const response = await axios.post(`${API_BASE_URL}/play/batch/${templateName}`, filePaths);
+    const response = await axios.post(`${API_BASE_URL}/play/batch/${encodeURIComponent(templateName)}`, filePaths);
     return response.data;
   },
   getPlaybackStatus: async (): Promise<PlaybackStatus> => {

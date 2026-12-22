@@ -7,8 +7,11 @@ import com.nexus.RPA.dto.RpaDtos.TemplateDto;
 import com.nexus.RPA.service.PlaybackService;
 import com.nexus.RPA.service.RecordingService;
 import com.nexus.RPA.service.TemplateService;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.awt.Point;
 import java.security.Principal;
@@ -72,11 +75,28 @@ public class RpaController {
         return ResponseEntity.ok("Template deleted successfully");
     }
 
+    /** Tells the web page whether this machine can drive a screen (a PC) or not (the headless master). */
+    @GetMapping("/agent")
+    public ResponseEntity<Map<String, Object>> getAgentInfo() {
+        return ResponseEntity.ok(Map.of("canExecute", playbackService.canExecute()));
+    }
+
+    /** Address the caller's PC is seen under, so the web page can find the robot running on it. */
+    @GetMapping("/whoami")
+    public ResponseEntity<Map<String, String>> whoAmI(HttpServletRequest request) {
+        return ResponseEntity.ok(Map.of("ip", request.getRemoteAddr()));
+    }
+
     @PostMapping("/play/{templateName}")
-    public ResponseEntity<PlayTriggerResponseDto> playTemplate(@PathVariable String templateName, Principal principal) {
+    public ResponseEntity<PlayTriggerResponseDto> playTemplate(@PathVariable String templateName,
+                                                               @RequestParam(defaultValue = "false") boolean exactTiming,
+                                                               Principal principal) {
+        if (!playbackService.canExecute()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "This machine has no screen to run the robot on");
+        }
         String user = getUsername(principal);
         TemplateDto template = templateService.getTemplateByNameAndUser(templateName, user);
-        PlayTriggerResponseDto response = playbackService.enqueueOrPlay(template, user);
+        PlayTriggerResponseDto response = playbackService.enqueueOrPlay(template, user, exactTiming);
         return ResponseEntity.ok(response);
     }
 

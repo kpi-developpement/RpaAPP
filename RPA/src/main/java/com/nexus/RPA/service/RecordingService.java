@@ -27,6 +27,8 @@ public class RecordingService implements NativeMouseInputListener, NativeKeyList
     private StringBuilder textBuffer = new StringBuilder();
     private boolean ctrlPressed = false;
     private boolean winPressed = false;
+    private boolean altPressed = false;
+    private boolean shiftPressed = false;
 
     private boolean isSingleClickCapture = false;
     private CompletableFuture<Point> singleClickFuture;
@@ -68,6 +70,8 @@ public class RecordingService implements NativeMouseInputListener, NativeKeyList
         stepCounter = 0;
         ctrlPressed = false;
         winPressed = false;
+        altPressed = false;
+        shiftPressed = false;
         isRecording = true;
         lastActionTime = System.currentTimeMillis();
         System.out.println("[+] Recording Started...");
@@ -110,6 +114,9 @@ public class RecordingService implements NativeMouseInputListener, NativeKeyList
         }
 
         if (isRecording) {
+            boolean rightClick = e.getButton() == NativeMouseEvent.BUTTON2;
+            if (!rightClick && e.getClickCount() == 2 && turnLastClickIntoDoubleClick(e.getX(), e.getY())) return;
+
             flushTextBuffer();
             long currentTime = System.currentTimeMillis();
             double delay = (currentTime - lastActionTime) / 1000.0;
@@ -120,9 +127,61 @@ public class RecordingService implements NativeMouseInputListener, NativeKeyList
             step.setType("CLICK");
             step.setXCoordinate(e.getX());
             step.setYCoordinate(e.getY());
+            if (rightClick) step.setActionName("RIGHT_CLICK");
             step.setDelay(Math.round(delay * 10.0) / 10.0);
 
             currentRecording.add(step);
+        }
+    }
+
+    /** A double click is one step: two separate clicks would be replayed seconds apart. */
+    private boolean turnLastClickIntoDoubleClick(int x, int y) {
+        if (textBuffer.length() > 0 || currentRecording.isEmpty()) return false;
+        StepDto last = currentRecording.get(currentRecording.size() - 1);
+        if (!"CLICK".equals(last.getType()) || last.getActionName() != null) return false;
+        if (Math.abs(last.getXCoordinate() - x) > 4 || Math.abs(last.getYCoordinate() - y) > 4) return false;
+        last.setActionName("DOUBLE_CLICK");
+        lastActionTime = System.currentTimeMillis();
+        return true;
+    }
+
+    /** Keys that become their own step. AltGr (Ctrl + Alt) is typing, not a shortcut. */
+    private String actionForKey(int key) {
+        boolean ctrl = ctrlPressed && !altPressed;
+        if (ctrl) {
+            switch (key) {
+                case NativeKeyEvent.VC_C: return "CTRL_C";
+                case NativeKeyEvent.VC_V: return "CTRL_V";
+                case NativeKeyEvent.VC_A: return "CTRL_A";
+                case NativeKeyEvent.VC_L: return "CTRL_L";
+                case NativeKeyEvent.VC_S: return "CTRL_S";
+                case NativeKeyEvent.VC_F: return "CTRL_F";
+                case NativeKeyEvent.VC_R: return "CTRL_R";
+                case NativeKeyEvent.VC_J: return "CTRL_J";
+                case NativeKeyEvent.VC_HOME: return "CTRL_HOME";
+                case NativeKeyEvent.VC_T: return shiftPressed ? "CTRL_SHIFT_T" : "CTRL_T";
+                case NativeKeyEvent.VC_W: return shiftPressed ? "CTRL_SHIFT_W" : "CTRL_W";
+                case NativeKeyEvent.VC_N: return shiftPressed ? "CTRL_SHIFT_N" : null;
+                default: return null;
+            }
+        }
+        if (winPressed) return key == NativeKeyEvent.VC_UP ? "WIN_UP" : null;
+        if (altPressed) {
+            if (key == NativeKeyEvent.VC_TAB) return "ALT_TAB";
+            return key == NativeKeyEvent.VC_F4 ? "ALT_F4" : null;
+        }
+        switch (key) {
+            case NativeKeyEvent.VC_ENTER: return "ENTER";
+            case NativeKeyEvent.VC_ESCAPE: return "ESC";
+            case NativeKeyEvent.VC_TAB: return shiftPressed ? "SHIFT_TAB" : "TAB";
+            case NativeKeyEvent.VC_BACKSPACE: return "BACKSPACE";
+            case NativeKeyEvent.VC_DELETE: return "DELETE_KEY";
+            case NativeKeyEvent.VC_UP: return "ARROW_UP";
+            case NativeKeyEvent.VC_DOWN: return "ARROW_DOWN";
+            case NativeKeyEvent.VC_PAGE_UP: return "PAGE_UP";
+            case NativeKeyEvent.VC_PAGE_DOWN: return "PAGE_DOWN";
+            case NativeKeyEvent.VC_F5: return "F5_REFRESH";
+            default: return null;
         }
     }
 
@@ -132,17 +191,16 @@ public class RecordingService implements NativeMouseInputListener, NativeKeyList
 
         if (e.getKeyCode() == NativeKeyEvent.VC_CONTROL) ctrlPressed = true;
         if (e.getKeyCode() == NativeKeyEvent.VC_META) winPressed = true;
+        if (e.getKeyCode() == NativeKeyEvent.VC_ALT) altPressed = true;
+        if (e.getKeyCode() == NativeKeyEvent.VC_SHIFT) shiftPressed = true;
 
-        String actionToRecord = null;
+        // Correcting a typo while typing: fix the text instead of recording the key
+        if (e.getKeyCode() == NativeKeyEvent.VC_BACKSPACE && textBuffer.length() > 0) {
+            textBuffer.setLength(textBuffer.length() - 1);
+            return;
+        }
 
-        if (ctrlPressed && e.getKeyCode() == NativeKeyEvent.VC_C) actionToRecord = "CTRL_C";
-        else if (ctrlPressed && e.getKeyCode() == NativeKeyEvent.VC_V) actionToRecord = "CTRL_V";
-        else if (ctrlPressed && e.getKeyCode() == NativeKeyEvent.VC_A) actionToRecord = "CTRL_A";
-        else if (ctrlPressed && e.getKeyCode() == NativeKeyEvent.VC_HOME) actionToRecord = "CTRL_HOME";
-        else if (ctrlPressed && e.getKeyCode() == NativeKeyEvent.VC_L) actionToRecord = "CTRL_L";
-        else if (winPressed && e.getKeyCode() == NativeKeyEvent.VC_UP) actionToRecord = "WIN_UP";
-        else if (e.getKeyCode() == NativeKeyEvent.VC_ENTER) actionToRecord = "ENTER";
-        else if (e.getKeyCode() == NativeKeyEvent.VC_ESCAPE) actionToRecord = "ESC";
+        String actionToRecord = actionForKey(e.getKeyCode());
 
         if (actionToRecord != null) {
             flushTextBuffer();
@@ -163,12 +221,15 @@ public class RecordingService implements NativeMouseInputListener, NativeKeyList
     public void nativeKeyReleased(NativeKeyEvent e) {
         if (e.getKeyCode() == NativeKeyEvent.VC_CONTROL) ctrlPressed = false;
         if (e.getKeyCode() == NativeKeyEvent.VC_META) winPressed = false;
+        if (e.getKeyCode() == NativeKeyEvent.VC_ALT) altPressed = false;
+        if (e.getKeyCode() == NativeKeyEvent.VC_SHIFT) shiftPressed = false;
     }
 
     @Override
     public void nativeKeyTyped(NativeKeyEvent e) {
         if (!isRecording || isSingleClickCapture) return;
-        if (!ctrlPressed && !winPressed && e.getKeyChar() != NativeKeyEvent.CHAR_UNDEFINED && !Character.isISOControl(e.getKeyChar())) {
+        boolean shortcut = ctrlPressed != altPressed; // both together = AltGr, which types @ # { on AZERTY
+        if (!shortcut && !winPressed && e.getKeyChar() != NativeKeyEvent.CHAR_UNDEFINED && !Character.isISOControl(e.getKeyChar())) {
             textBuffer.append(e.getKeyChar());
         }
     }

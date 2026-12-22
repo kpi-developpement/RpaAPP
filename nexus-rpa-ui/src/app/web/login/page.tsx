@@ -25,7 +25,7 @@ export default function WebLoginPage() {
     e.preventDefault();
     setError("");
     setIsLoading(true);
-    setRobotBaseUrl(serverUrl);
+    if (serverUrl.trim() && serverUrl !== getRobotBaseUrl()) setRobotBaseUrl(serverUrl);
 
     try {
       const res = await webApi.login({ username, password });

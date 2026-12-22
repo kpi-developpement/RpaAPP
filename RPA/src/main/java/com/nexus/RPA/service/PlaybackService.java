@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 @Service
 public class PlaybackService {
@@ -56,6 +57,12 @@ public class PlaybackService {
     private int totalStepsCount = 0;
     private String currentStepDescription = "Idle";
     private double currentRemainingSeconds = 0.0;
+    private volatile String lastError = "";
+
+    // Each Stop starts a new generation: a run from an older one can never come back to life
+    // when the user launches again while its last action is still finishing.
+    private final AtomicLong generation = new AtomicLong();
+    private final ThreadLocal<Long> runGeneration = new ThreadLocal<>();
 
     public PlaybackService(@Lazy TemplateService templateService,
                            RobotActionExecutor robotExecutor,
@@ -69,10 +76,35 @@ public class PlaybackService {
         return this.isPlaying.get();
     }
 
+    public boolean canExecute() {
+        return robotExecutor.isAvailable();
+    }
+
+    private boolean isRunActive() {
+        Long mine = runGeneration.get();
+        return isPlaying.get() && mine != null && mine == generation.get();
+    }
+
+    private void finishRun() {
+        Long mine = runGeneration.get();
+        if (mine != null && mine == generation.get()) {
+            this.isPlaying.set(false);
+            this.isPaused = false;
+            resetStatus();
+        }
+        runGeneration.remove();
+    }
+
+    private void reportProblem(String message) {
+        System.err.println("[-] " + message);
+        this.lastError = message;
+    }
+
     public void pause() { if (isPlaying.get()) this.isPaused = true; }
     public void resume() { if (isPlaying.get()) this.isPaused = false; }
 
     public void stop() {
+        this.generation.incrementAndGet();
         this.jobQueue.clear();
         this.isPlaying.set(false);
         this.isPaused = false;
@@ -128,16 +160,17 @@ public class PlaybackService {
                 .totalQueueWaitSeconds(Math.round(cumulativeWait * 10.0) / 10.0)
                 .progressPercent(Math.min(100, progress))
                 .queueSize(queueDtos.size())
+                .lastError(this.lastError)
                 .queue(queueDtos)
                 .build();
     }
 
-    public PlayTriggerResponseDto enqueueOrPlay(TemplateDto template, String username) {
-        List<StepDto> fullyExpandedSteps = expandPipelineSteps(template.getSteps(), username, 0);
+    public PlayTriggerResponseDto enqueueOrPlay(TemplateDto template, String username, boolean exactTiming) {
+        List<StepDto> fullyExpandedSteps = prepareSteps(template.getSteps(), username, exactTiming);
         double estDuration = calculateTotalDuration(fullyExpandedSteps) + 5.0;
 
         if (!isPlaying.get() && jobQueue.isEmpty()) {
-            new Thread(() -> play(fullyExpandedSteps, template.getName(), false, username)).start();
+            new Thread(() -> play(fullyExpandedSteps, template.getName(), username)).start();
             return PlayTriggerResponseDto.builder()
                     .status("STARTED")
                     .message("Robot execution started immediately!")
@@ -167,24 +200,27 @@ public class PlaybackService {
     }
 
     private void processQueueLoop() {
+        runGeneration.set(generation.get());
         synchronized (executionLock) {
             try {
-                while (!jobQueue.isEmpty()) {
-                    QueuedJob nextJob = jobQueue.poll();
-                    if (nextJob == null) break;
-                    this.isPlaying.set(true);
-                    runSingleJobInternal(nextJob.steps, nextJob.templateName, nextJob.username);
-                }
+                drainQueue();
             } finally {
-                this.isPlaying.set(false);
-                this.isPaused = false;
-                resetStatus();
+                finishRun();
             }
         }
     }
 
+    private void drainQueue() {
+        while (isRunActive()) {
+            QueuedJob nextJob = jobQueue.poll();
+            if (nextJob == null) return;
+            if (nextJob.batchFiles != null) runBatchInternal(nextJob.steps, nextJob.batchFiles, nextJob.username);
+            else runSingleJobInternal(nextJob.steps, nextJob.templateName, nextJob.username);
+        }
+    }
+
     public void playBatch(List<StepDto> steps, List<String> filePaths, String username) {
-        List<StepDto> fullyExpandedSteps = expandPipelineSteps(steps, username, 0);
+        List<StepDto> fullyExpandedSteps = prepareSteps(steps, username, false);
 
         if (!isPlaying.compareAndSet(false, true)) {
             double est = (calculateTotalDuration(fullyExpandedSteps) * filePaths.size()) + 5.0;
@@ -192,82 +228,59 @@ public class PlaybackService {
             return;
         }
 
+        runGeneration.set(generation.get());
         synchronized (executionLock) {
-            this.isPaused = false;
-            this.currentTriggeredBy = username;
-            this.totalStepsCount = fullyExpandedSteps.size() * filePaths.size();
-            this.currentStepIndex = 0;
-            this.currentStepDescription = "Starting Batch (5s prep)...";
-            this.currentRemainingSeconds = calculateTotalDuration(fullyExpandedSteps) * filePaths.size() + 5.0;
-
-            if (!smartSleep(5000)) {
-                this.isPlaying.set(false);
-                return;
-            }
-
             try {
-                for (int i = 0; i < filePaths.size(); i++) {
-                    if (!isPlaying.get()) break;
-                    String currentFile = filePaths.get(i);
-                    this.currentTemplateName = "BATCH (" + (i + 1) + "/" + filePaths.size() + ")";
-                    executeSteps(fullyExpandedSteps, currentFile, "BATCH", false, username);
-                    if (i < filePaths.size() - 1) {
-                        if (!smartSleep(2000)) return;
-                    }
-                }
-                while (!jobQueue.isEmpty()) {
-                    QueuedJob nextJob = jobQueue.poll();
-                    if (nextJob != null) {
-                        this.isPlaying.set(true);
-                        runSingleJobInternal(nextJob.steps, nextJob.templateName, nextJob.username);
-                    }
-                }
+                runBatchInternal(fullyExpandedSteps, filePaths, username);
+                drainQueue();
             } finally {
-                this.isPlaying.set(false);
-                this.isPaused = false;
-                resetStatus();
+                finishRun();
             }
         }
     }
 
-    public void play(List<StepDto> steps, String templateName, boolean isSubroutine, String username) {
-        List<StepDto> fullyExpandedSteps = expandPipelineSteps(steps, username, 0);
+    private void runBatchInternal(List<StepDto> steps, List<String> filePaths, String username) {
+        this.isPaused = false;
+        this.lastError = "";
+        this.currentTemplateName = "BATCH (1/" + filePaths.size() + ")";
+        this.currentTriggeredBy = username;
+        this.totalStepsCount = steps.size() * filePaths.size();
+        this.currentStepIndex = 0;
+        this.currentStepDescription = "Starting Batch (5s prep)...";
+        this.currentRemainingSeconds = calculateTotalDuration(steps) * filePaths.size() + 5.0;
 
-        if (isSubroutine) {
-            System.out.println("[>> SUBROUTINE START] " + templateName + " (" + fullyExpandedSteps.size() + " steps)");
-            executeSteps(fullyExpandedSteps, null, templateName, true, username);
-            System.out.println("[<< SUBROUTINE END] " + templateName + " completed cleanly. Resuming main pipeline.");
-            return;
+        if (!smartSleep(5000)) return;
+
+        for (int i = 0; i < filePaths.size(); i++) {
+            if (!isRunActive()) return;
+            this.currentTemplateName = "BATCH (" + (i + 1) + "/" + filePaths.size() + ")";
+            executeSteps(steps, filePaths.get(i));
+            if (i < filePaths.size() - 1 && !smartSleep(2000)) return;
         }
+    }
 
+    private void play(List<StepDto> preparedSteps, String templateName, String username) {
         if (!isPlaying.compareAndSet(false, true)) {
-            double est = calculateTotalDuration(fullyExpandedSteps) + 5.0;
-            jobQueue.add(new QueuedJob(templateName, username, fullyExpandedSteps, null, est));
+            double est = calculateTotalDuration(preparedSteps) + 5.0;
+            jobQueue.add(new QueuedJob(templateName, username, preparedSteps, null, est));
             System.out.println("[⏳ QUEUED] Added " + templateName + " for user " + username + " to execution queue.");
             return;
         }
 
+        runGeneration.set(generation.get());
         synchronized (executionLock) {
             try {
-                runSingleJobInternal(fullyExpandedSteps, templateName, username);
-
-                while (!jobQueue.isEmpty()) {
-                    QueuedJob nextJob = jobQueue.poll();
-                    if (nextJob != null) {
-                        this.isPlaying.set(true);
-                        runSingleJobInternal(nextJob.steps, nextJob.templateName, nextJob.username);
-                    }
-                }
+                runSingleJobInternal(preparedSteps, templateName, username);
+                drainQueue();
             } finally {
-                this.isPlaying.set(false);
-                this.isPaused = false;
-                resetStatus();
+                finishRun();
             }
         }
     }
 
     private void runSingleJobInternal(List<StepDto> steps, String templateName, String username) {
         this.isPaused = false;
+        this.lastError = "";
         this.currentTemplateName = templateName != null ? templateName : "Sequence";
         this.currentTriggeredBy = username != null ? username : "admin";
         this.totalStepsCount = steps.size();
@@ -281,15 +294,33 @@ public class PlaybackService {
             return;
         }
 
-        executeSteps(steps, null, templateName, false, username);
-        System.out.println("[✅ MAIN FINISHED] Successfully completed " + templateName);
+        executeSteps(steps, null);
+        System.out.println("[✅ MAIN FINISHED] " + templateName + (lastError.isEmpty() ? " completed" : " ended with a problem: " + lastError));
+    }
+
+    /**
+     * Expands macros and settles the wait before each step.
+     *
+     * Stable timing (default, unchanged for existing workflows): any delay of 1s or less waits 1.8s.
+     * Exact timing: every step waits exactly the delay the user typed.
+     */
+    private List<StepDto> prepareSteps(List<StepDto> steps, String username, boolean exactTiming) {
+        List<StepDto> expanded = expandPipelineSteps(steps, username, 0, exactTiming);
+        expanded.forEach(s -> s.setDelay(settleDelay(s.getDelay(), exactTiming)));
+        return expanded;
+    }
+
+    static double settleDelay(Double delay, boolean exactTiming) {
+        double d = delay != null ? delay : 1.0;
+        if (exactTiming) return Math.max(0, d);
+        return d <= 1.0 ? 1.8 : d;
     }
 
     /**
      * Recursively flattens any macro / procedure inside the steps pipeline
      * so it executes synchronously step-by-step without skipping.
      */
-    private List<StepDto> expandPipelineSteps(List<StepDto> rawSteps, String username, int depth) {
+    private List<StepDto> expandPipelineSteps(List<StepDto> rawSteps, String username, int depth, boolean exactTiming) {
         if (rawSteps == null) return new ArrayList<>();
         if (depth > 5) {
             System.err.println("[-] Circular macro reference detected (max depth 5). Stopping expansion.");
@@ -319,10 +350,14 @@ public class PlaybackService {
                 try {
                     TemplateDto subTemplate = templateService.getTemplateByNameAndUser(subName, username);
                     if (subTemplate != null && subTemplate.getSteps() != null && !subTemplate.getSteps().isEmpty()) {
-                        List<StepDto> subStepsExpanded = expandPipelineSteps(subTemplate.getSteps(), username, depth + 1);
+                        List<StepDto> subStepsExpanded = expandPipelineSteps(subTemplate.getSteps(), username, depth + 1, exactTiming);
 
                         // If user put a post-delay on the macro step itself, add it to the final step of the macro
-                        if (!subStepsExpanded.isEmpty()) {
+                        if (exactTiming && !subStepsExpanded.isEmpty()) {
+                            // Exact timing: the macro's own delay is the wait before the macro starts
+                            StepDto first = subStepsExpanded.get(0);
+                            first.setDelay(settleDelay(step.getDelay(), true) + settleDelay(first.getDelay(), true));
+                        } else if (!subStepsExpanded.isEmpty()) {
                             StepDto lastSub = subStepsExpanded.get(subStepsExpanded.size() - 1);
                             StepDto cloneLast = cloneStep(lastSub);
 
@@ -367,124 +402,122 @@ public class PlaybackService {
         if (steps == null) return 0.0;
         double total = 0;
         for (StepDto s : steps) {
-            double d = s.getDelay() != null ? s.getDelay() : 1.0;
-            // The 1.8s Rule for ETA calculation
-            if (d <= 1.0) d = 1.8;
-            total += d;
+            total += s.getDelay() != null ? s.getDelay() : 0;
         }
         return total;
     }
 
-    private void executeSteps(List<StepDto> steps, String currentFilePath, String runningTemplateName, boolean isSubroutine, String username) {
-        int stepsCount = steps.size();
-
-        for (int i = 0; i < stepsCount; i++) {
-            if (!isPlaying.get()) {
+    private void executeSteps(List<StepDto> steps, String currentFilePath) {
+        for (int i = 0; i < steps.size(); i++) {
+            if (!isRunActive()) {
                 System.out.println("[!] Execution aborted.");
-                break;
+                return;
             }
 
             StepDto step = steps.get(i);
+            this.currentStepIndex = i + 1;
+            this.currentStepDescription = formatStepDescription(step);
+            this.currentRemainingSeconds = calculateTotalDuration(steps.subList(i, steps.size()));
 
-            // =========================================================================
-            // THE 1.8s RULE: Enforce minimum delay for stability across pipelines
-            // =========================================================================
-            double rawDelay = step.getDelay() != null ? step.getDelay() : 1.0;
-            if (rawDelay <= 1.0) {
-                rawDelay = 1.8;
-            }
-            long delayMs = (long) (rawDelay * 1000);
+            if (!smartSleep((long) (step.getDelay() * 1000))) return;
 
-            if (!isSubroutine) {
-                this.currentStepIndex = i + 1;
-                this.currentStepDescription = formatStepDescription(step);
-
-                double remaining = 0;
-                for (int j = i; j < stepsCount; j++) {
-                    StepDto remStep = steps.get(j);
-                    double d = remStep.getDelay() != null ? remStep.getDelay() : 1.0;
-                    if (d <= 1.0) d = 1.8;
-                    remaining += d;
-                }
-                this.currentRemainingSeconds = remaining;
-            } else {
-                this.currentStepDescription = "[Macro: " + runningTemplateName + "] " + formatStepDescription(step);
+            if ("BROWSE_AND_INJECT_FILES".equals(step.getActionName()) && "ACTION".equalsIgnoreCase(step.getType())) {
+                handleBrowseAndInject(steps, i);
+                return;
             }
 
-            if (!smartSleep(delayMs)) return;
-
-            if (!isPlaying.get()) break;
-
-            if ("CLICK".equalsIgnoreCase(step.getType())) {
-                robotExecutor.mouseClick(step.getXCoordinate(), step.getYCoordinate());
-            }
-            else if ("ACTION".equalsIgnoreCase(step.getType())) {
-                String actionName = step.getActionName();
-
-                if ("BROWSE_AND_INJECT_FILES".equals(actionName)) {
-                    handleBrowseAndInject(steps, i, username);
-                    break;
-                }
-                else if ("TYPE_CURRENT_FILE".equals(actionName)) {
-                    if (currentFilePath != null) robotExecutor.pasteText(currentFilePath);
-                    else robotExecutor.pasteText(contextManager.getCurrentLoopFile());
-                }
-                else if ("TYPE_LAST_SAVED_FILE".equals(actionName)) {
-                    String lastFile = contextManager.getLastSavedFilePath();
-                    if (lastFile != null && !lastFile.isEmpty()) {
-                        robotExecutor.pasteText(lastFile);
-                    }
-                }
-                else if ("TYPE_MOTHER_DESTINATION_FILE".equals(actionName)) {
-                    robotExecutor.pasteText(contextManager.getFullMotherFilePath());
-                }
-                else if ("COPY_MOTHER_DESTINATION_TO_CLIPBOARD".equals(actionName)) {
-                    try {
-                        Toolkit.getDefaultToolkit().getSystemClipboard()
-                                .setContents(new StringSelection(contextManager.getFullMotherFilePath()), null);
-                    } catch (Exception e) {}
-                }
-                else if ("CLEAR_CLIPBOARD".equals(actionName)) {
-                    contextManager.ensureClipboardCleared();
-                }
-                else if ("TYPE_TEXT".equals(actionName)) {
-                    if (step.getParameter() != null) robotExecutor.pasteText(step.getParameter());
-                }
-                else if ("DETECT_LATEST_DOWNLOADED_FILE".equals(actionName)) {
-                    String targetFolder = (step.getParameter() != null && !step.getParameter().trim().isEmpty())
-                            ? step.getParameter().trim()
-                            : System.getProperty("user.home") + "/Downloads";
-                    contextManager.detectLatestFileInDirectory(targetFolder);
-                }
-                else if ("SET_MOTHER_DESTINATION".equals(actionName)) {
-                    handleSetMotherDestination(step.getParameter());
-                }
-                else if ("SAVE_CLIPBOARD_TO_MOTHER_DESTINATION".equals(actionName)) {
-                    contextManager.saveClipboardToFile(contextManager.getMotherFolderPath(), contextManager.getMotherFileName());
-                }
-                else if ("SAVE_CLIPBOARD_TO_CSV".equals(actionName)) {
-                    handleSaveClipboardToCsv(step.getParameter());
-                }
-                else if ("SMART_MIG_LOGIN_OR_SKIP".equals(actionName) || "CHECK_LOGIN_AND_AUTH".equals(actionName)) {
-                    robotExecutor.handleSmartMigLogin(step.getParameter());
-                }
-                else if ("OPEN_CHROME".equals(actionName) || "EXECUTE_CMD".equals(actionName)) {
-                    handleOpenChrome(step.getParameter());
-                }
-                else if ("FOCUS_WINDOW".equals(actionName)) {
-                    String targetTitle = (step.getParameter() != null && !step.getParameter().trim().isEmpty())
-                            ? step.getParameter().trim()
-                            : "Citrix";
-                    robotExecutor.focusWindowOS(targetTitle);
-                }
-                else {
-                    robotExecutor.executeSpecialAction(actionName);
-                }
+            try {
+                executeStep(step, currentFilePath, i + 1);
+            } catch (Exception e) {
+                // Going on after a step that crashed would click in the wrong place
+                reportProblem("Step " + (i + 1) + " (" + formatStepDescription(step) + ") failed, run stopped: " + e.getMessage());
+                return;
             }
         }
     }
 
-    private void handleBrowseAndInject(List<StepDto> steps, int currentIndex, String username) {
+    private void executeStep(StepDto step, String currentFilePath, int stepNumber) {
+        if ("CLICK".equalsIgnoreCase(step.getType())) {
+            if (step.getXCoordinate() == null || step.getYCoordinate() == null) {
+                throw new IllegalStateException("no X/Y position");
+            }
+            int x = step.getXCoordinate(), y = step.getYCoordinate();
+            if ("RIGHT_CLICK".equals(step.getActionName())) robotExecutor.rightClick(x, y);
+            else if ("DOUBLE_CLICK".equals(step.getActionName())) robotExecutor.doubleClick(x, y);
+            else robotExecutor.mouseClick(x, y);
+        }
+        else if ("ACTION".equalsIgnoreCase(step.getType())) {
+            String actionName = step.getActionName();
+
+            if ("TYPE_CURRENT_FILE".equals(actionName)) {
+                if (currentFilePath != null) robotExecutor.pasteText(currentFilePath);
+                else robotExecutor.pasteText(contextManager.getCurrentLoopFile());
+            }
+            else if ("TYPE_LAST_SAVED_FILE".equals(actionName)) {
+                String lastFile = contextManager.getLastSavedFilePath();
+                if (lastFile != null && !lastFile.isEmpty()) {
+                    robotExecutor.pasteText(lastFile);
+                }
+            }
+            else if ("TYPE_MOTHER_DESTINATION_FILE".equals(actionName)) {
+                robotExecutor.pasteText(contextManager.getFullMotherFilePath());
+            }
+            else if ("COPY_MOTHER_DESTINATION_TO_CLIPBOARD".equals(actionName)) {
+                try {
+                    Toolkit.getDefaultToolkit().getSystemClipboard()
+                            .setContents(new StringSelection(contextManager.getFullMotherFilePath()), null);
+                } catch (Exception e) {}
+            }
+            else if ("CLEAR_CLIPBOARD".equals(actionName)) {
+                contextManager.ensureClipboardCleared();
+            }
+            else if ("TYPE_TEXT".equals(actionName)) {
+                if (step.getParameter() != null) robotExecutor.pasteText(step.getParameter());
+            }
+            else if ("TYPE_KEYS".equals(actionName)) {
+                if (step.getParameter() != null) robotExecutor.typeKeyByKey(step.getParameter(), this::isRunActive);
+            }
+            else if ("DETECT_LATEST_DOWNLOADED_FILE".equals(actionName)) {
+                String targetFolder = (step.getParameter() != null && !step.getParameter().trim().isEmpty())
+                        ? step.getParameter().trim()
+                        : System.getProperty("user.home") + "/Downloads";
+                contextManager.detectLatestFileInDirectory(targetFolder);
+            }
+            else if ("SET_MOTHER_DESTINATION".equals(actionName)) {
+                handleSetMotherDestination(step.getParameter());
+            }
+            else if ("SAVE_CLIPBOARD_TO_MOTHER_DESTINATION".equals(actionName)) {
+                if (!contextManager.saveClipboardToFile(contextManager.getMotherFolderPath(), contextManager.getMotherFileName())) {
+                    reportProblem("Step " + stepNumber + ": nothing was saved, the clipboard is empty or the folder is not writable");
+                }
+            }
+            else if ("SAVE_CLIPBOARD_TO_CSV".equals(actionName)) {
+                if (!handleSaveClipboardToCsv(step.getParameter())) {
+                    reportProblem("Step " + stepNumber + ": nothing was saved, the clipboard is empty or the folder is not writable");
+                }
+            }
+            else if ("SMART_MIG_LOGIN_OR_SKIP".equals(actionName) || "CHECK_LOGIN_AND_AUTH".equals(actionName)) {
+                robotExecutor.handleSmartMigLogin(step.getParameter());
+            }
+            else if ("OPEN_CHROME".equals(actionName) || "EXECUTE_CMD".equals(actionName)) {
+                handleOpenChrome(step.getParameter());
+            }
+            else if ("FOCUS_WINDOW".equals(actionName)) {
+                String targetTitle = (step.getParameter() != null && !step.getParameter().trim().isEmpty())
+                        ? step.getParameter().trim()
+                        : "Citrix";
+                robotExecutor.focusWindowOS(targetTitle);
+            }
+            else if (!robotExecutor.executeSpecialAction(actionName)) {
+                reportProblem("Step " + stepNumber + ": unknown action or missing macro '" + actionName + "', skipped");
+            }
+        }
+        else {
+            reportProblem("Step " + stepNumber + ": unknown action or missing macro '" + step.getActionName() + "', skipped");
+        }
+    }
+
+    private void handleBrowseAndInject(List<StepDto> steps, int currentIndex) {
         try {
             StepDto step = steps.get(currentIndex);
             JsonNode config = objectMapper.readTree(step.getParameter());
@@ -507,13 +540,15 @@ public class PlaybackService {
             else if ("LOOP".equals(mode)) {
                 List<StepDto> remainingSteps = steps.subList(currentIndex + 1, steps.size());
                 for (int f = 0; f < files.size(); f++) {
-                    if (!isPlaying.get()) break;
+                    if (!isRunActive()) break;
                     contextManager.setCurrentLoopFile(files.get(f));
-                    executeSteps(remainingSteps, contextManager.getCurrentLoopFile(), "BATCH", false, username);
+                    executeSteps(remainingSteps, contextManager.getCurrentLoopFile());
                     if (f < files.size() - 1) smartSleep(1000);
                 }
             }
-        } catch (Exception e) {}
+        } catch (Exception e) {
+            reportProblem("Browse & loop step failed: " + e.getMessage());
+        }
     }
 
     private void handleSetMotherDestination(String parameter) {
@@ -532,7 +567,7 @@ public class PlaybackService {
         } catch (Exception e) {}
     }
 
-    private void handleSaveClipboardToCsv(String parameter) {
+    private boolean handleSaveClipboardToCsv(String parameter) {
         String folderPath = "C:\\Nexus_Data";
         String fileName = "Extracted_Data.csv";
         try {
@@ -548,7 +583,7 @@ public class PlaybackService {
                 fileName = parameter;
             }
         } catch (Exception e) {}
-        contextManager.saveClipboardToFile(folderPath, fileName);
+        return contextManager.saveClipboardToFile(folderPath, fileName);
     }
 
     private void handleOpenChrome(String parameter) {
@@ -565,7 +600,9 @@ public class PlaybackService {
 
     private String formatStepDescription(StepDto step) {
         if ("CLICK".equalsIgnoreCase(step.getType())) {
-            return "Click (" + step.getXCoordinate() + ", " + step.getYCoordinate() + ")";
+            String kind = "RIGHT_CLICK".equals(step.getActionName()) ? "Right click"
+                    : "DOUBLE_CLICK".equals(step.getActionName()) ? "Double click" : "Click";
+            return kind + " (" + step.getXCoordinate() + ", " + step.getYCoordinate() + ")";
         } else {
             String name = step.getActionName() != null ? step.getActionName() : "ACTION";
             if (name.startsWith("CUSTOM_PROC_")) return "Macro: " + name.replace("CUSTOM_PROC_", "");
@@ -577,19 +614,25 @@ public class PlaybackService {
         }
     }
 
+    /** Waits without drifting, reacts to Stop and Pause within 100ms. */
     private boolean smartSleep(long milliseconds) {
-        long elapsed = 0;
-        long interval = 100;
-        while (elapsed < milliseconds) {
-            if (!isPlaying.get()) return false;
-            if (isPaused) {
-                try { Thread.sleep(interval); } catch (InterruptedException e) {}
-                continue;
+        long remaining = milliseconds;
+        while (isRunActive()) {
+            if (remaining <= 0 && !isPaused) return true;
+            long slice = isPaused ? 100 : Math.min(100, remaining);
+            long startedAt = System.nanoTime();
+            try {
+                Thread.sleep(slice);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
             }
-            try { Thread.sleep(interval); } catch (InterruptedException e) {}
-            elapsed += interval;
-            this.currentRemainingSeconds = Math.max(0, this.currentRemainingSeconds - 0.1);
+            if (!isPaused) {
+                long elapsed = (System.nanoTime() - startedAt) / 1_000_000;
+                remaining -= elapsed;
+                this.currentRemainingSeconds = Math.max(0, this.currentRemainingSeconds - elapsed / 1000.0);
+            }
         }
-        return true;
+        return false;
     }
 }

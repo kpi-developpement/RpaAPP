@@ -14,6 +14,7 @@ import InteractiveBackground from "../components/animations/InteractiveBackgroun
 import TemplateCard from "../components/features/TemplateCard";
 import RecordingOverlay from "../components/features/RecordingOverlay";
 import PlaybackOverlay from "../components/features/PlaybackOverlay";
+import TimingToggle from "../components/ui/TimingToggle";
 import StepEditor from "../components/features/StepEditor";
 import HeroSection from "../components/features/HeroSection";
 import EditorHeader from "../components/features/EditorHeader";
@@ -40,6 +41,8 @@ export default function Dashboard() {
   const [countdown, setCountdown] = useState(0);
   const [recordedSteps, setRecordedSteps] = useState<Step[]>([]);
   const [templateName, setTemplateName] = useState("");
+  // Name of the workflow opened with Edit: saving over any OTHER one asks first
+  const [editingName, setEditingName] = useState<string | null>(null);
   const [recordingType, setRecordingType] = useState<"sequence" | "macro">("sequence");
 
   const [selectedTemplateNames, setSelectedTemplateNames] = useState<string[]>([]);
@@ -142,6 +145,7 @@ export default function Dashboard() {
       }
     });
 
+    setEditingName(null);
     setTemplateName("PIPELINE_" + selectedTemplateNames.map(n => n.substring(0, 6)).join("_"));
     setRecordingType("sequence");
     setRecordedSteps(mergedSteps);
@@ -241,6 +245,7 @@ export default function Dashboard() {
 
   const handleStartRecording = (type: "sequence" | "macro") => {
     setRecordingType(type);
+    setEditingName(null);
     setRecordedSteps([]);
     setCountdown(5);
     const timer = setInterval(async () => {
@@ -277,13 +282,20 @@ export default function Dashboard() {
       finalName = "PROC_" + finalName;
     }
 
+    const overwrites = finalName !== editingName && templates.some((t) => t.name === finalName);
+    if (overwrites && !window.confirm(`"${finalName}" already exists. Replace it?`)) return;
+
     try {
       await rpaApi.saveTemplate({ name: finalName, steps: recordedSteps });
       setRecordedSteps([]); setTemplateName(""); loadTemplates();
-    } catch (error) { console.error(error); }
+    } catch (error) {
+      console.error(error);
+      alert("The workflow was not saved. Your steps are still here: check that the robot is running, then save again.");
+    }
   };
 
   const handleEditTemplate = useCallback((template: Template) => {
+    setEditingName(template.name);
     setTemplateName(template.name);
     setRecordingType(template.name.startsWith("PROC_") ? "macro" : "sequence");
     const safeSteps = template.steps || [];
@@ -350,6 +362,10 @@ export default function Dashboard() {
       next.splice(toIndex, 0, moved);
       return reindex(next);
     });
+  }, []);
+
+  const handlePasteToKeys = useCallback(() => {
+    setRecordedSteps(prev => prev.map(s => (s.actionName === "TYPE_TEXT" ? { ...s, actionName: "TYPE_KEYS" } : s)));
   }, []);
 
   const handleAddAction = useCallback((type: "CLICK" | "ACTION", atIndex?: number) => {
@@ -738,6 +754,8 @@ export default function Dashboard() {
                 })}
               </div>
 
+              <TimingToggle className="nx-ghost-chip" />
+
               {activeTab === "sequences" && sequences.length > 0 && (
                 <button onClick={selectAllSequences} className="nx-ghost-chip">
                   {allSelected ? <CheckSquare size={15} color="#2563eb" /> : <SquareIcon size={15} color="#94a3b8" />}
@@ -838,6 +856,7 @@ export default function Dashboard() {
               onMoveStepToPosition={handleMoveStepToPosition}
               onSniperMode={handleSniperMode}
               onMoveStep={handleMoveStep}
+              onPasteToKeys={handlePasteToKeys}
             />
           </div>
         )}

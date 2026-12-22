@@ -22,6 +22,8 @@
  *  • Strokes are BATCHED by alpha bucket: a handful of stroke() calls per frame
  *    instead of one per needle
  *  • Delta-time physics: identical feel at 60 / 144 / 240 / 360 Hz
+ *  • Adaptive quality: if frames get slow (office PC, no GPU), resolution drops
+ *    first, then the canvas draws every other frame to free the browser
  *  • Sleeping nodes are skipped; paused when the window is hidden
  *  • Props are read through refs (no engine re-init); prefers-reduced-motion
  *    disables everything decorative
@@ -141,6 +143,9 @@ export default function InteractiveBackground({ isBusy = false, isOnline = true 
     let cols = 0;
     let rows = 0;
     let dpr = 1;
+    let quality = 0; // 0 = full, 1 = lower resolution, 2 = also half the frames
+    let slowTime = 0;
+    let skipFrame = false;
 
     // ── grid state (flat typed arrays, zero GC) ──
     let baseX = new Float32Array(0);
@@ -198,7 +203,7 @@ export default function InteractiveBackground({ isBusy = false, isOnline = true 
     };
 
     const initGrid = () => {
-      dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      dpr = quality === 0 ? Math.min(window.devicePixelRatio || 1, 1.5) : 0.75;
       width = window.innerWidth;
       height = window.innerHeight;
       canvas.width = Math.floor(width * dpr);
@@ -314,6 +319,19 @@ export default function InteractiveBackground({ isBusy = false, isOnline = true 
 
     const render = (now: number) => {
       animId = requestAnimationFrame(render);
+      if (quality === 2 && (skipFrame = !skipFrame)) return;
+
+      // More than 1.5s of slow frames in total: step the quality down once
+      const frameMs = now - last;
+      if (quality < 2 && frameMs < 500) {
+        slowTime = frameMs > 24 ? slowTime + frameMs : Math.max(0, slowTime - frameMs);
+        if (slowTime > 1500) {
+          quality++;
+          slowTime = 0;
+          initGrid();
+        }
+      }
+
       // dt normalised to a 60Hz frame; clamp so a tab-switch doesn't explode the springs
       const dtSec = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
       let k = (now - last) / 16.6667;

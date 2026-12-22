@@ -25,6 +25,9 @@ public class CorsConfig {
         // 🔥 Khli ga3 les méthodes (GET, POST, OPTIONS, PUT, DELETE)
         config.addAllowedMethod("*");
 
+        // Lets a page served by the master reach the robot on the user's own PC
+        config.setAllowPrivateNetwork(true);
+
         source.registerCorsConfiguration("/**", config);
         return new CorsFilter(source);
     }

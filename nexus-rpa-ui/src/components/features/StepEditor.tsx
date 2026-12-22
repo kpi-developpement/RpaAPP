@@ -3,7 +3,7 @@
 import { memo, useCallback, useMemo, useState } from "react";
 import {
   MousePointer2, Zap, Trash2, Layers, FolderOpen, Target,
-  ChevronUp, ChevronDown, Clock, Plus, CopyPlus
+  ChevronUp, ChevronDown, Clock, Plus, CopyPlus, Keyboard
 } from "lucide-react";
 import { Step, Template } from "../../types";
 import ModernSelect, { OptionGroup } from "../ui/ModernSelect";
@@ -18,6 +18,7 @@ interface StepEditorProps {
   onMoveStepToPosition: (fromIndex: number, toPosition: number) => void;
   onSniperMode: (index: number) => void;
   onMoveStep: (index: number, direction: "up" | "down") => void;
+  onPasteToKeys: () => void;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -31,6 +32,7 @@ const BUILTIN_GROUPS: OptionGroup[] = [
       { value: "MAXIMIZE_WINDOW", label: "Instant Maximize: Alt + Space + N (Agrandir 1-Click)", type: "builtin" },
       { value: "ALT_F4", label: "Force Close Active Window (Alt + F4)", type: "builtin" },
       { value: "FOCUS_WINDOW", label: "OS: Bring Window to Front (Citrix / Chrome / Excel)", type: "builtin" },
+      { value: "FOCUS_CITRIX", label: "Bring Citrix App to Front (Published Chrome, Excel...)", type: "builtin" },
       { value: "CTRL_SHIFT_N", label: "Open Incognito Window (Ctrl + Shift + N)", type: "builtin" },
       { value: "ALT_TAB", label: "Switch Active Window (Alt + Tab)", type: "builtin" },
       { value: "CTRL_W", label: "Close Current Browser Tab (Ctrl + W)", type: "builtin" },
@@ -88,6 +90,7 @@ const BUILTIN_GROUPS: OptionGroup[] = [
       { value: "CTRL_V", label: "Paste (Ctrl + V)", type: "basic" },
       { value: "CTRL_A", label: "Select All (Ctrl + A)", type: "basic" },
       { value: "TYPE_TEXT", label: "Type Custom Text (Paste)", type: "basic" },
+      { value: "TYPE_KEYS", label: "Type Text Key by Key (Citrix, no Paste)", type: "basic" },
       { value: "TYPE_LAST_SAVED_FILE", label: "Type Last Saved File Path (Memory)", type: "basic" }, 
       { value: "TYPE_CURRENT_FILE", label: "Type Current File Path (Batch Loop)", type: "basic" },
       { value: "CTRL_L", label: "Focus Address Bar (Ctrl + L)", type: "basic" },
@@ -150,7 +153,8 @@ const StepRow = memo(function StepRow({
 
   const isAction = step.type === "ACTION";
   const isCustomProc = isAction && !!step.actionName?.startsWith("CUSTOM_PROC_");
-  const isTypeText = isAction && step.actionName === "TYPE_TEXT";
+  const isTypeKeys = isAction && step.actionName === "TYPE_KEYS";
+  const isTypeText = isTypeKeys || (isAction && step.actionName === "TYPE_TEXT");
   const isSaveLocal = isAction && step.actionName === "SAVE_CLIPBOARD_TO_CSV";
   const isCmdExecute = isAction && step.actionName === "OPEN_CHROME";
   const isSetMotherDest = isAction && step.actionName === "SET_MOTHER_DESTINATION";
@@ -235,7 +239,17 @@ const StepRow = memo(function StepRow({
             {step.type === "CLICK" ? (
               <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
                 <div className="step-type-tag click">
-                  <MousePointer2 size={13} /> <span>Coordinate Click</span>
+                  <MousePointer2 size={13} />
+                  <select
+                    aria-label="Kind of click"
+                    value={step.actionName || ""}
+                    onChange={(e) => onUpdateStep(index, "actionName", e.target.value || undefined)}
+                    style={{ background: "transparent", border: "none", color: "inherit", font: "inherit", cursor: "pointer" }}
+                  >
+                    <option value="">Left Click</option>
+                    <option value="DOUBLE_CLICK">Double Click</option>
+                    <option value="RIGHT_CLICK">Right Click</option>
+                  </select>
                 </div>
 
                 <div className="step-coord-pill">
@@ -364,7 +378,7 @@ const StepRow = memo(function StepRow({
 
         {isTypeText && (
           <div className="step-param-drawer">
-            <span className="drawer-label">Text to Paste:</span>
+            <span className="drawer-label">{isTypeKeys ? "Text to Type:" : "Text to Paste:"}</span>
             <input
               type="text"
               value={step.parameter || ""}
@@ -409,6 +423,7 @@ export default function StepEditor({
   onMoveStepToPosition,
   onSniperMode,
   onMoveStep,
+  onPasteToKeys,
 }: StepEditorProps) {
   const [openDropdownStepIndex, setOpenDropdownStepIndex] = useState<number | null>(null);
 
@@ -453,6 +468,15 @@ export default function StepEditor({
         </div>
 
         <div style={{ display: "flex", gap: "10px" }}>
+          {steps.some((s) => s.actionName === "TYPE_TEXT") && (
+            <button
+              onClick={onPasteToKeys}
+              className="studio-add-btn click"
+              title="Citrix blocks paste: type every text step key by key instead"
+            >
+              <Keyboard size={14} /> <span>Paste to Keys</span>
+            </button>
+          )}
           <button onClick={() => onAddAction("CLICK")} className="studio-add-btn click">
             <MousePointer2 size={14} /> <span>+ Add Click</span>
           </button>

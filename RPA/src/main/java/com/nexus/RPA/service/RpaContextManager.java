@@ -98,12 +98,13 @@ public class RpaContextManager {
         return "";
     }
 
-    public void saveClipboardToFile(String folderPath, String customFileName) {
+    /** @return false when nothing was saved */
+    public boolean saveClipboardToFile(String folderPath, String customFileName) {
         try {
             String data = safeGetClipboardData();
             if (data == null || data.trim().isEmpty()) {
                 System.err.println("[-] Clipboard is empty! Nothing to save.");
-                return;
+                return false;
             }
 
             data = data.replace("\t", ";");
@@ -121,8 +122,10 @@ public class RpaContextManager {
 
             this.lastSavedFilePath = file.getAbsolutePath();
             System.out.println("[+] File successfully created at: " + this.lastSavedFilePath);
+            return true;
         } catch (Exception ex) {
             System.err.println("[-] Failed to save clipboard data: " + ex.getMessage());
+            return false;
         }
     }
 

@@ -48,5 +48,6 @@ export interface PlaybackStatus {
   totalQueueWaitSeconds?: number;
   progressPercent: number;
   queueSize?: number;
+  lastError?: string;
   queue?: QueueItem[];
 }

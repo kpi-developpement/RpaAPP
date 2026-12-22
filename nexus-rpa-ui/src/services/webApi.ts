@@ -1,5 +1,6 @@
 import axios from "axios";
 import { Template, PlaybackStatus, PlayTriggerResponse } from "../types";
+import { isExactTiming } from "./runSettings";
 
 // 1. MASTER SERVER API (Pour Auth, Users, Templates)
 const getServerApiUrl = (): string => {
@@ -10,6 +11,8 @@ const getServerApiUrl = (): string => {
   return "http://10.10.10.25:9833";
 };
 
+const DEFAULT_ROBOT_URL = "http://10.10.10.50:9833";
+
 // 2. WORKER NODE API (Pour Playback, Recording)
 export const getRobotBaseUrl = (): string => {
   if (typeof window !== "undefined") {
@@ -17,9 +20,45 @@ export const getRobotBaseUrl = (): string => {
     if (saved && saved.trim().length > 0) {
       return saved.trim().replace(/\/+$/, "");
     }
-    return `http://10.10.10.50:9833`; // Default Worker IP
   }
-  return "http://10.10.10.50:9833";
+  return DEFAULT_ROBOT_URL;
+};
+
+/**
+ * True when the user picked a robot. The login page used to save the default address
+ * for everyone, so that address alone is not a choice.
+ */
+export const hasChosenRobot = (): boolean => {
+  const saved = localStorage.getItem("nexus_robot_node_url")?.trim();
+  if (!saved) return false;
+  return localStorage.getItem("nexus_robot_node_chosen") === "1" || saved !== DEFAULT_ROBOT_URL;
+};
+
+/** True only for a machine with a screen: the headless master answers but cannot click. */
+const canRunRobot = async (url: string): Promise<boolean> => {
+  try {
+    const res = await axios.get(`${url}/api/v1/rpa/agent`, { timeout: 2000 });
+    return res.data?.canExecute === true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Finds the robot running on the PC that has this page open. Browsers may refuse
+ * "localhost" from a plain http page, so the PC's own network address is tried too.
+ */
+export const findRobotOnThisPc = async (): Promise<string | null> => {
+  const candidates = ["http://localhost:9833"];
+  try {
+    const res = await axios.get(`${getServerApiUrl()}/api/v1/rpa/whoami`, { timeout: 2000 });
+    const ip: string = res.data?.ip ?? "";
+    if (/^\d+(\.\d+){3}$/.test(ip)) candidates.push(`http://${ip}:9833`);
+  } catch {
+    /* older master: localhost only */
+  }
+  const usable = await Promise.all(candidates.map(canRunRobot));
+  return candidates.find((_, i) => usable[i]) ?? null;
 };
 
 export const setRobotBaseUrl = (url: string) => {
@@ -29,6 +68,7 @@ export const setRobotBaseUrl = (url: string) => {
       formatted = "http://" + formatted;
     }
     localStorage.setItem("nexus_robot_node_url", formatted);
+    localStorage.setItem("nexus_robot_node_chosen", "1");
   }
 };
 
@@ -114,7 +154,7 @@ export const webApi = {
     const res = await axios.post(
       `${getRobotBaseUrl()}/api/v1/rpa/play/${encodeURIComponent(name)}`,
       {},
-      { headers: getHeaders() }
+      { headers: getHeaders(), params: { exactTiming: isExactTiming() } }
     );
     return res.data;
   },
