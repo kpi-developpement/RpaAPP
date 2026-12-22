@@ -1,5 +1,5 @@
-# Project: KyntusOS-RPA-main
-_llm_extractor v3.0 · 2026-12-22 10:55 · 19 files · ~6,121 tokens_
+# Project: RpaAPP
+_llm_extractor v3.0 · 2026-12-22 09:58 · 19 files · ~6,118 tokens_
 
 > **How to read:** comments and import/using/package lines are stripped; files marked `[sig]` show signatures only: `{ … }` / `...` = body omitted; `[omitted]` = exists in the project but left out (token budget); `***` = redacted secret.
 
@@ -21,7 +21,7 @@ StepEntity, TemplateEntity, UserEntity
 
 ## Structure
 ```
-KyntusOS-RPA-main/
+RpaAPP/
   .github/workflows/ (1 files omitted)
   RPA/
     src/
