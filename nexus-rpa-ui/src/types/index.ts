@@ -6,6 +6,8 @@ export interface Step {
   delay: number;
   actionName?: string;
   parameter?: string;
+  /** "dx,dy,base64 png": what the screen shows around the click. The robot waits to see it. */
+  image?: string;
 }
 
 export interface AuthResponse {
@@ -49,5 +51,6 @@ export interface PlaybackStatus {
   progressPercent: number;
   queueSize?: number;
   lastError?: string;
+  lastNotice?: string;
   queue?: QueueItem[];
 }

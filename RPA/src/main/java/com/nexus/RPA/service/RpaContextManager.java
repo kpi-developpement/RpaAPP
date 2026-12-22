@@ -10,6 +10,8 @@ import java.io.File;
 import java.io.FileWriter;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 
 @Component
 public class RpaContextManager {
@@ -80,6 +82,38 @@ public class RpaContextManager {
             } catch (Exception e) {}
             try { Thread.sleep(150); } catch (Exception e) {}
         }
+    }
+
+    /** @return false when the clipboard still holds text, so what is read next could be old */
+    public boolean clearClipboard() {
+        ensureClipboardCleared();
+        return readClipboard().isEmpty();
+    }
+
+    private String readClipboard() {
+        try {
+            Clipboard clipboard = Toolkit.getDefaultToolkit().getSystemClipboard();
+            if (!clipboard.isDataFlavorAvailable(DataFlavor.stringFlavor)) return "";
+            String text = (String) clipboard.getData(DataFlavor.stringFlavor);
+            return text != null ? text : "";
+        } catch (Exception e) {
+            return ""; // another program is writing to it
+        }
+    }
+
+    /** Waits for text that is accepted. @return false when none came in time or the run was stopped */
+    public boolean awaitClipboard(Predicate<String> accepted, int seconds, BooleanSupplier keepGoing) {
+        long deadline = System.nanoTime() + seconds * 1_000_000_000L;
+        String refused = "";
+        while (keepGoing.getAsBoolean() && System.nanoTime() < deadline) {
+            String text = readClipboard();
+            if (!text.isEmpty() && !text.equals(refused)) {
+                if (accepted.test(text)) return true;
+                refused = text;
+            }
+            try { Thread.sleep(200); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return false; }
+        }
+        return false;
     }
 
     public String safeGetClipboardData() {

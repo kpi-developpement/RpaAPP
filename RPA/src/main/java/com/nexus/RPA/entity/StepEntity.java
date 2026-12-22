@@ -32,4 +32,13 @@ public class StepEntity {
     // HADA L'CHAMP JDID (Kay-hzz l'JSON dyal les fichiers)
     @Column(length = 10000)
     private String parameter;
+
+    /** What the screen shows around the click, see ScreenEye. Empty: the robot clicks X/Y without looking. */
+    @Column(columnDefinition = "text")
+    private String image;
+
+    /** The same step for another template. */
+    public StepEntity copy() {
+        return new StepEntity(null, orderIndex, type, xCoordinate, yCoordinate, delay, actionName, parameter, image);
+    }
 }

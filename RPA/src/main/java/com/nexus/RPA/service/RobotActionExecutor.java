@@ -80,6 +80,20 @@ public class RobotActionExecutor {
         }
     }
 
+    /** Selects whole rows with Excel's "Go to" box (F5, same key in every language) and copies them. */
+    public void copyExcelRows(String reference, BooleanSupplier keepGoing) {
+        if (robot == null) return;
+        combo(KeyEvent.VK_ESCAPE);
+        sleep(200);
+        combo(KeyEvent.VK_F5);
+        sleep(1200);
+        typeKeyByKey(reference, keepGoing);
+        sleep(300);
+        combo(KeyEvent.VK_ENTER);
+        sleep(700);
+        combo(KeyEvent.VK_CONTROL, KeyEvent.VK_C);
+    }
+
     /** Types without the clipboard, for Citrix sessions that block paste. */
     public void typeKeyByKey(String text, BooleanSupplier keepGoing) {
         if (robot == null || text == null) return;

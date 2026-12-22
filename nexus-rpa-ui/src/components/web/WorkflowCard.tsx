@@ -1,7 +1,7 @@
 "use client";
 
 import { memo } from "react";
-import { CheckCircle2, Clock, Cpu, Layers, Pencil, Play, Send, Timer } from "lucide-react";
+import { CheckCircle2, Clock, Cpu, Eye, Layers, Pencil, Play, Send, Timer } from "lucide-react";
 import HoloCard3D from "@/components/ui/HoloCard3D";
 import SymbioteButton from "@/components/ui/SymbioteButton";
 import { Template } from "@/types";
@@ -109,18 +109,20 @@ interface WorkflowCardProps extends CardBodyProps {
   /** Set while the robot is busy: time before this launch would start. */
   waitLabel: string | null;
   onLaunch: (name: string) => void;
+  onLearn: (name: string) => void;
 }
 
-function WorkflowCard({ robotOnline, waitLabel, onLaunch, ...body }: WorkflowCardProps) {
+function WorkflowCard({ robotOnline, waitLabel, onLaunch, onLearn, ...body }: WorkflowCardProps) {
   const { template, isMacro } = body;
   return (
     <HoloCard3D isMacro={isMacro} glowColor={isMacro ? "rgba(14, 165, 233, 0.4)" : "rgba(37, 99, 235, 0.45)"}>
       <CardBody {...body} />
+      <div style={{ display: "flex", gap: "8px" }}>
       <SymbioteButton
         variant={isMacro ? "emerald" : "blue"}
         onClick={() => onLaunch(template.name)}
         disabled={!robotOnline}
-        style={{ width: "100%" }}
+        style={{ flex: 1 }}
       >
         {!robotOnline ? (
           <>ROBOT DISCONNECTED</>
@@ -134,6 +136,17 @@ function WorkflowCard({ robotOnline, waitLabel, onLaunch, ...body }: WorkflowCar
           </>
         )}
       </SymbioteButton>
+      {body.isAdmin && robotOnline && (
+        <SymbioteButton
+          variant="outline"
+          onClick={() => onLearn(template.name)}
+          title="Run once and remember what the screen shows at every click"
+          aria-label={`Learn ${template.name}`}
+        >
+          <Eye size={14} /> LEARN
+        </SymbioteButton>
+      )}
+      </div>
     </HoloCard3D>
   );
 }

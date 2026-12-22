@@ -13,7 +13,7 @@ export const rpaApi = {
     const response = await axios.post(`${API_BASE_URL}/record/stop`);
     return response.data;
   },
-  captureSingleClick: async (): Promise<{x: number, y: number}> => {
+  captureSingleClick: async (): Promise<{ x: number; y: number; image?: string | null }> => {
     const response = await axios.get(`${API_BASE_URL}/record/single-click`);
     return response.data;
   },

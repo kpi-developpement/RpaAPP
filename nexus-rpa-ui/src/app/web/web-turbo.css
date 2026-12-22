@@ -607,3 +607,44 @@ body:has(.web-root) {
 
 /* The rounded frame belongs to the desktop window, not to a browser tab */
 .web-root .nx-bg-root { border-radius: 0; }
+
+/* ───────────── Indicators view of the editor ───────────── */
+.web-editor-views { display: flex; padding: 3px; gap: 3px; background: #eff6ff; border-radius: 10px; }
+.web-editor-views button { padding: 7px 14px; border: none; border-radius: 8px; background: none; font: inherit; font-size: 0.8rem; font-weight: 700; color: #475569; cursor: pointer; }
+.web-editor-views button[aria-pressed="true"] { background: #2563eb; color: #ffffff; }
+.indicator-board { max-width: 1040px; margin: 0 auto; display: grid; gap: 16px; }
+.indicator-card { padding: 18px 20px; background: #ffffff; border: 1px solid #dbeafe; border-radius: 14px; }
+.indicator-card > header { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.indicator-card h3 { margin: 0; font-size: 1.02rem; font-weight: 800; color: #0f172a; }
+.indicator-number { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: #2563eb; color: #ffffff; font-size: 0.82rem; font-weight: 800; }
+.indicator-range { flex: 1; font-size: 0.76rem; color: #64748b; }
+.indicator-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 14px 0; }
+.indicator-fields label { display: grid; gap: 5px; min-width: 0; }
+.indicator-fields label.wide { grid-column: 1 / -1; }
+.indicator-fields span { font-size: 0.76rem; font-weight: 700; color: #475569; }
+.indicator-click { padding: 10px 0; border-top: 1px solid #eff6ff; }
+.indicator-click-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.indicator-macros { margin: 10px 0 0; font-size: 0.78rem; color: #64748b; overflow-wrap: anywhere; }
+@media (max-width: 640px) { .indicator-fields { grid-template-columns: 1fr; } }
+
+/* What happened in the last run: stays until read, a stopped run is often noticed much later */
+.web-run-report {
+  position: fixed;
+  left: 24px;
+  bottom: 24px;
+  z-index: 60;
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  max-width: min(560px, calc(100vw - 48px));
+  padding: 14px 16px;
+  background: #ffffff;
+  border: 1px solid #bfdbfe;
+  border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.12);
+}
+.web-run-report.is-error { border-color: #fca5a5; background: #fef2f2; }
+.web-run-report p { margin: 0; font-size: 0.84rem; line-height: 1.5; color: #334155; overflow-wrap: anywhere; }
+.web-run-report strong { display: block; color: #0f172a; }
+.web-run-report.is-error strong { color: #b91c1c; }
+.web-run-report button { border: none; background: none; font: inherit; font-size: 0.8rem; font-weight: 700; color: #2563eb; cursor: pointer; }

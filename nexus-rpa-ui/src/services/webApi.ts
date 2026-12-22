@@ -157,18 +157,18 @@ export const webApi = {
   // ==========================================
   // WORKER NODE CALLS (Execution on PC)
   // ==========================================
-  playTemplate: async (name: string): Promise<PlayTriggerResponse> => {
+  playTemplate: async (name: string, learn = false): Promise<PlayTriggerResponse> => {
     // Hna kan-siftou l'ordre l'PC Physique
     const res = await axios.post(
       `${getRobotBaseUrl()}/api/v1/rpa/play/${encodeURIComponent(name)}`,
       {},
-      { headers: getHeaders(), params: { exactTiming: isExactTiming() } }
+      { headers: getHeaders(), params: { exactTiming: isExactTiming(), learn } }
     );
     return res.data;
   },
 
-  /** Waits for the next mouse click on the robot PC and returns where it was. */
-  captureClick: async (signal: AbortSignal): Promise<{ x: number; y: number }> => {
+  /** Waits for the next mouse click on the robot PC. No image when the place is plain or the robot is an older one. */
+  captureClick: async (signal: AbortSignal): Promise<{ x: number; y: number; image?: string | null }> => {
     const res = await axios.get(`${getRobotBaseUrl()}/api/v1/rpa/record/single-click`, {
       headers: getHeaders(),
       signal,

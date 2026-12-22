@@ -856,6 +856,20 @@ nextjs-portal { display: none !important; }
 }
 .step-param-drawer input:focus { border-color: #2563eb; background: #ffffff; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1); }
 
+.step-image-drawer { flex-wrap: wrap; font-size: 0.78rem; font-weight: 600; color: #475569; }
+.step-image-drawer img { width: 160px; height: 64px; border: 1px solid #bfdbfe; border-radius: 6px; }
+.step-image-drawer .drawer-label { display: inline-flex; align-items: center; gap: 5px; }
+.step-image-drawer label { display: inline-flex; align-items: center; gap: 6px; }
+.step-image-drawer input { flex: none; width: 84px; padding: 6px 8px; }
+.step-image-drawer select {
+  background: #f8fafc;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  padding: 6px 8px;
+  font: inherit;
+  color: #0f172a;
+}
+
 .drawer-browse-btn {
   display: inline-flex;
   align-items: center;

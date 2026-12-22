@@ -10,10 +10,14 @@ import com.nexus.RPA.dto.RpaDtos.TemplateDto;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 
+import java.awt.Point;
 import java.awt.datatransfer.StringSelection;
 import java.awt.Toolkit;
+import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -29,8 +33,10 @@ public class PlaybackService {
         final List<StepDto> steps;
         final List<String> batchFiles;
         final double estimatedDuration;
+        final boolean learn;
 
-        QueuedJob(String templateName, String username, List<StepDto> steps, List<String> batchFiles, double estimatedDuration) {
+        QueuedJob(String templateName, String username, List<StepDto> steps, List<String> batchFiles, double estimatedDuration, boolean learn) {
+            this.learn = learn;
             this.jobId = UUID.randomUUID().toString().substring(0, 8);
             this.templateName = templateName;
             this.username = username;
@@ -48,6 +54,8 @@ public class PlaybackService {
     private final TemplateService templateService;
     private final RobotActionExecutor robotExecutor;
     private final RpaContextManager contextManager;
+    private final ScreenEye eye;
+    private final ExcelPartsCopier excelCopier;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     // STATUS TRACKING
@@ -58,6 +66,10 @@ public class PlaybackService {
     private String currentStepDescription = "Idle";
     private double currentRemainingSeconds = 0.0;
     private volatile String lastError = "";
+    private volatile String lastNotice = "";
+
+    /** Pictures taken by a learning run, by step row. An empty one marks a place that does not always look the same. */
+    private Map<Long, String> learned;
 
     // Each Stop starts a new generation: a run from an older one can never come back to life
     // when the user launches again while its last action is still finishing.
@@ -66,7 +78,11 @@ public class PlaybackService {
 
     public PlaybackService(@Lazy TemplateService templateService,
                            RobotActionExecutor robotExecutor,
-                           RpaContextManager contextManager) {
+                           RpaContextManager contextManager,
+                           ScreenEye eye,
+                           ExcelPartsCopier excelCopier) {
+        this.eye = eye;
+        this.excelCopier = excelCopier;
         this.templateService = templateService;
         this.robotExecutor = robotExecutor;
         this.contextManager = contextManager;
@@ -161,16 +177,18 @@ public class PlaybackService {
                 .progressPercent(Math.min(100, progress))
                 .queueSize(queueDtos.size())
                 .lastError(this.lastError)
+                .lastNotice(this.lastNotice)
                 .queue(queueDtos)
                 .build();
     }
 
-    public PlayTriggerResponseDto enqueueOrPlay(TemplateDto template, String username, boolean exactTiming) {
+    /** @param learn also take a picture at every click that has none, saved if the run gets to the end */
+    public PlayTriggerResponseDto enqueueOrPlay(TemplateDto template, String username, boolean exactTiming, boolean learn) {
         List<StepDto> fullyExpandedSteps = prepareSteps(template.getSteps(), username, exactTiming);
         double estDuration = calculateTotalDuration(fullyExpandedSteps) + 5.0;
 
         if (!isPlaying.get() && jobQueue.isEmpty()) {
-            new Thread(() -> play(fullyExpandedSteps, template.getName(), username)).start();
+            new Thread(() -> play(fullyExpandedSteps, template.getName(), username, learn)).start();
             return PlayTriggerResponseDto.builder()
                     .status("STARTED")
                     .message("Robot execution started immediately!")
@@ -182,7 +200,7 @@ public class PlaybackService {
             for (QueuedJob q : jobQueue) {
                 waitTime += q.estimatedDuration;
             }
-            QueuedJob newJob = new QueuedJob(template.getName(), username, fullyExpandedSteps, null, estDuration);
+            QueuedJob newJob = new QueuedJob(template.getName(), username, fullyExpandedSteps, null, estDuration, learn);
             jobQueue.add(newJob);
             int position = jobQueue.size();
 
@@ -215,7 +233,7 @@ public class PlaybackService {
             QueuedJob nextJob = jobQueue.poll();
             if (nextJob == null) return;
             if (nextJob.batchFiles != null) runBatchInternal(nextJob.steps, nextJob.batchFiles, nextJob.username);
-            else runSingleJobInternal(nextJob.steps, nextJob.templateName, nextJob.username);
+            else runSingleJobInternal(nextJob.steps, nextJob.templateName, nextJob.username, nextJob.learn);
         }
     }
 
@@ -224,7 +242,7 @@ public class PlaybackService {
 
         if (!isPlaying.compareAndSet(false, true)) {
             double est = (calculateTotalDuration(fullyExpandedSteps) * filePaths.size()) + 5.0;
-            jobQueue.add(new QueuedJob("BATCH (" + filePaths.size() + " files)", username, fullyExpandedSteps, filePaths, est));
+            jobQueue.add(new QueuedJob("BATCH (" + filePaths.size() + " files)", username, fullyExpandedSteps, filePaths, est, false));
             return;
         }
 
@@ -242,6 +260,8 @@ public class PlaybackService {
     private void runBatchInternal(List<StepDto> steps, List<String> filePaths, String username) {
         this.isPaused = false;
         this.lastError = "";
+        this.lastNotice = "";
+        this.learned = null;
         this.currentTemplateName = "BATCH (1/" + filePaths.size() + ")";
         this.currentTriggeredBy = username;
         this.totalStepsCount = steps.size() * filePaths.size();
@@ -259,10 +279,10 @@ public class PlaybackService {
         }
     }
 
-    private void play(List<StepDto> preparedSteps, String templateName, String username) {
+    private void play(List<StepDto> preparedSteps, String templateName, String username, boolean learn) {
         if (!isPlaying.compareAndSet(false, true)) {
             double est = calculateTotalDuration(preparedSteps) + 5.0;
-            jobQueue.add(new QueuedJob(templateName, username, preparedSteps, null, est));
+            jobQueue.add(new QueuedJob(templateName, username, preparedSteps, null, est, learn));
             System.out.println("[⏳ QUEUED] Added " + templateName + " for user " + username + " to execution queue.");
             return;
         }
@@ -270,7 +290,7 @@ public class PlaybackService {
         runGeneration.set(generation.get());
         synchronized (executionLock) {
             try {
-                runSingleJobInternal(preparedSteps, templateName, username);
+                runSingleJobInternal(preparedSteps, templateName, username, learn);
                 drainQueue();
             } finally {
                 finishRun();
@@ -278,9 +298,11 @@ public class PlaybackService {
         }
     }
 
-    private void runSingleJobInternal(List<StepDto> steps, String templateName, String username) {
+    private void runSingleJobInternal(List<StepDto> steps, String templateName, String username, boolean learn) {
         this.isPaused = false;
         this.lastError = "";
+        this.lastNotice = "";
+        this.learned = null;
         this.currentTemplateName = templateName != null ? templateName : "Sequence";
         this.currentTriggeredBy = username != null ? username : "admin";
         this.totalStepsCount = steps.size();
@@ -294,7 +316,8 @@ public class PlaybackService {
             return;
         }
 
-        executeSteps(steps, null);
+        if (learn) this.learned = new HashMap<>();
+        if (executeSteps(steps, null) && learn) saveLearned();
         System.out.println("[✅ MAIN FINISHED] " + templateName + (lastError.isEmpty() ? " completed" : " ended with a problem: " + lastError));
     }
 
@@ -395,6 +418,8 @@ public class PlaybackService {
         copy.setXCoordinate(src.getXCoordinate());
         copy.setYCoordinate(src.getYCoordinate());
         copy.setDelay(src.getDelay());
+        copy.setImage(src.getImage());
+        copy.setId(src.getId());
         return copy;
     }
 
@@ -407,11 +432,12 @@ public class PlaybackService {
         return total;
     }
 
-    private void executeSteps(List<StepDto> steps, String currentFilePath) {
+    /** @return true when every step ran */
+    private boolean executeSteps(List<StepDto> steps, String currentFilePath) {
         for (int i = 0; i < steps.size(); i++) {
             if (!isRunActive()) {
                 System.out.println("[!] Execution aborted.");
-                return;
+                return false;
             }
 
             StepDto step = steps.get(i);
@@ -419,21 +445,24 @@ public class PlaybackService {
             this.currentStepDescription = formatStepDescription(step);
             this.currentRemainingSeconds = calculateTotalDuration(steps.subList(i, steps.size()));
 
-            if (!smartSleep((long) (step.getDelay() * 1000))) return;
+            if (!smartSleep((long) (step.getDelay() * 1000))) return false;
 
             if ("BROWSE_AND_INJECT_FILES".equals(step.getActionName()) && "ACTION".equalsIgnoreCase(step.getType())) {
                 handleBrowseAndInject(steps, i);
-                return;
+                return isRunActive();
             }
 
             try {
                 executeStep(step, currentFilePath, i + 1);
             } catch (Exception e) {
                 // Going on after a step that crashed would click in the wrong place
-                reportProblem("Step " + (i + 1) + " (" + formatStepDescription(step) + ") failed, run stopped: " + e.getMessage());
-                return;
+                String shot = eye.saveFailure();
+                reportProblem("Step " + (i + 1) + " (" + formatStepDescription(step) + ") failed, run stopped: " + e.getMessage()
+                        + (shot != null ? ". Screen saved on the robot PC: " + shot : ""));
+                return false;
             }
         }
+        return isRunActive();
     }
 
     private void executeStep(StepDto step, String currentFilePath, int stepNumber) {
@@ -441,7 +470,9 @@ public class PlaybackService {
             if (step.getXCoordinate() == null || step.getYCoordinate() == null) {
                 throw new IllegalStateException("no X/Y position");
             }
-            int x = step.getXCoordinate(), y = step.getYCoordinate();
+            Point target = locate(step);
+            if (target == null) return; // stopped while waiting
+            int x = target.x, y = target.y;
             if ("RIGHT_CLICK".equals(step.getActionName())) robotExecutor.rightClick(x, y);
             else if ("DOUBLE_CLICK".equals(step.getActionName())) robotExecutor.doubleClick(x, y);
             else robotExecutor.mouseClick(x, y);
@@ -449,7 +480,14 @@ public class PlaybackService {
         else if ("ACTION".equalsIgnoreCase(step.getType())) {
             String actionName = step.getActionName();
 
-            if ("TYPE_CURRENT_FILE".equals(actionName)) {
+            if ("WAIT_FOR_IMAGE".equals(actionName)) {
+                if (step.getImage() == null) throw new IllegalStateException("no picture to wait for, pick one with Sniper");
+                locate(step);
+            }
+            else if ("COPY_EXCEL_IN_PARTS".equals(actionName)) {
+                copyExcelInParts(step.getParameter());
+            }
+            else if ("TYPE_CURRENT_FILE".equals(actionName)) {
                 if (currentFilePath != null) robotExecutor.pasteText(currentFilePath);
                 else robotExecutor.pasteText(contextManager.getCurrentLoopFile());
             }
@@ -488,12 +526,14 @@ public class PlaybackService {
             }
             else if ("SAVE_CLIPBOARD_TO_MOTHER_DESTINATION".equals(actionName)) {
                 if (!contextManager.saveClipboardToFile(contextManager.getMotherFolderPath(), contextManager.getMotherFileName())) {
-                    reportProblem("Step " + stepNumber + ": nothing was saved, the clipboard is empty or the folder is not writable");
+                    // Going on would upload the file saved before this one
+                    throw new IllegalStateException("nothing was saved, the clipboard is empty or the folder is not writable");
                 }
             }
             else if ("SAVE_CLIPBOARD_TO_CSV".equals(actionName)) {
                 if (!handleSaveClipboardToCsv(step.getParameter())) {
-                    reportProblem("Step " + stepNumber + ": nothing was saved, the clipboard is empty or the folder is not writable");
+                    // Going on would upload the file saved before this one
+                    throw new IllegalStateException("nothing was saved, the clipboard is empty or the folder is not writable");
                 }
             }
             else if ("SMART_MIG_LOGIN_OR_SKIP".equals(actionName) || "CHECK_LOGIN_AND_AUTH".equals(actionName)) {
@@ -514,6 +554,70 @@ public class PlaybackService {
         }
         else {
             reportProblem("Step " + stepNumber + ": unknown action or missing macro '" + step.getActionName() + "', skipped");
+        }
+    }
+
+    /**
+     * Where to click. With a picture: waits until it is on the screen and follows it if it moved.
+     *
+     * @return null when the run was stopped meanwhile
+     */
+    private Point locate(StepDto step) {
+        int x = step.getXCoordinate() != null ? step.getXCoordinate() : 0;
+        int y = step.getYCoordinate() != null ? step.getYCoordinate() : 0;
+        if (step.getImage() == null || step.getImage().isEmpty()) {
+            learn(step, x, y);
+            return new Point(x, y);
+        }
+
+        JsonNode options = readOptions(step.getParameter());
+        double seconds = options.path("wait").asDouble(60);
+        this.currentStepDescription = "Waiting to see: " + formatStepDescription(step);
+        Point found = eye.waitFor(step.getImage(), x, y, seconds, this::isRunActive);
+        if (found != null || !isRunActive()) return found;
+        if ("continue".equals(options.path("missing").asText())) return new Point(x, y);
+        throw new IllegalStateException("what it waits for was not displayed after " + Math.round(seconds) + "s");
+    }
+
+    private JsonNode readOptions(String parameter) {
+        try {
+            if (parameter != null && parameter.startsWith("{")) return objectMapper.readTree(parameter);
+        } catch (Exception e) {
+            System.err.println("[-] Unreadable step options, using the defaults: " + parameter);
+        }
+        return objectMapper.createObjectNode();
+    }
+
+    /** A macro runs several times in a pipeline: keep its picture only if the place looks the same every time. */
+    private void learn(StepDto step, int x, int y) {
+        if (learned == null || step.getId() == null) return;
+        String known = learned.get(step.getId());
+        if (known == null) {
+            String image = eye.rememberUnderMouse(x, y);
+            learned.put(step.getId(), image != null ? image : "");
+        } else if (!known.isEmpty() && !eye.looksLike(known, x, y)) {
+            learned.put(step.getId(), "");
+        }
+    }
+
+    private void saveLearned() {
+        Map<Long, String> images = new HashMap<>(learned);
+        images.values().removeIf(String::isEmpty);
+        int skipped = learned.size() - images.size();
+        int saved = images.isEmpty() ? 0 : templateService.saveImages(images);
+        this.lastNotice = "Learned " + saved + " click" + (saved == 1 ? "" : "s")
+                + (skipped > 0 ? ". " + skipped + " kept on X/Y: the screen there is plain or changes between runs" : "");
+    }
+
+    private void copyExcelInParts(String parameter) {
+        JsonNode options = readOptions(parameter);
+        try {
+            int rows = excelCopier.copy(contextManager.getFullMotherFilePath(), options.path("rows").asInt(10_000),
+                    !"continue".equals(options.path("hashes").asText()), this::isRunActive,
+                    done -> this.currentStepDescription = "Copying Excel: " + done + " rows");
+            if (rows > 0) this.lastNotice = rows + " rows saved in " + contextManager.getMotherFileName();
+        } catch (IOException e) {
+            throw new IllegalStateException("the file could not be written: " + e.getMessage());
         }
     }
 
@@ -605,6 +709,8 @@ public class PlaybackService {
             return kind + " (" + step.getXCoordinate() + ", " + step.getYCoordinate() + ")";
         } else {
             String name = step.getActionName() != null ? step.getActionName() : "ACTION";
+            if ("WAIT_FOR_IMAGE".equals(name)) return "Wait for a part of the screen";
+            if ("COPY_EXCEL_IN_PARTS".equals(name)) return "Copy Excel in parts -> " + contextManager.getMotherFileName();
             if (name.startsWith("CUSTOM_PROC_")) return "Macro: " + name.replace("CUSTOM_PROC_", "");
             if ("SMART_MIG_LOGIN_OR_SKIP".equals(name) || "CHECK_LOGIN_AND_AUTH".equals(name)) return "Smart SSL Bypass & Direct Login";
             if ("SAVE_CLIPBOARD_TO_MOTHER_DESTINATION".equals(name)) return "Save -> Mother Path (" + contextManager.getMotherFileName() + ")";

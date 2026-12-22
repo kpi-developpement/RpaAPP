@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Pencil, Save, Target, X } from "lucide-react";
 import StepEditor from "@/components/features/StepEditor";
 import SymbioteButton from "@/components/ui/SymbioteButton";
+import IndicatorBoard from "@/components/web/IndicatorBoard";
+import { findIndicators } from "@/services/indicators";
 import { useStepList } from "@/hooks/useStepList";
 import { webApi } from "@/services/webApi";
 import { Template } from "@/types";
@@ -22,11 +24,16 @@ const SWITCH_SECONDS = 5; // time to bring the target window to the front
 
 /** Full-screen step editor of the web dashboard. */
 export default function WorkflowEditor({ template, templates, operators, robotOnline, onClose, onSaved }: WorkflowEditorProps) {
-  const { steps, updateStep, editorProps } = useStepList(template.steps || []);
+  const { steps, setSteps, updateStep, editorProps } = useStepList(template.steps || []);
   const [name, setName] = useState(template.name);
   const [updateOperators, setUpdateOperators] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState("");
+
+  // Several indicators in a row: show them as cards, the full list stays one click away
+  const hasIndicators = findIndicators(steps).length > 1;
+  const [view, setView] = useState<"indicators" | "steps">("indicators");
+  const showIndicators = hasIndicators && view === "indicators";
 
   const isMacro = template.name.startsWith("PROC_");
   const typedName = name.trim();
@@ -60,10 +67,12 @@ export default function WorkflowEditor({ template, templates, operators, robotOn
       }
       setPick({ index, countdown: 0 });
       try {
-        const { x, y } = await webApi.captureClick(abort.signal);
+        const { x, y, image } = await webApi.captureClick(abort.signal);
         if (abort.signal.aborted) return;
         updateStep(index, "xCoordinate", x);
         updateStep(index, "yCoordinate", y);
+        updateStep(index, "image", image ?? undefined);
+        if (!image) setError("Position saved without a picture: the screen is plain there, so the robot will click X/Y without looking.");
       } catch {
         if (abort.signal.aborted) return;
         setError("No click was received from the robot PC. Try again, or type X and Y.");
@@ -150,6 +159,17 @@ export default function WorkflowEditor({ template, templates, operators, robotOn
           </label>
         )}
 
+        {hasIndicators && (
+          <div className="web-editor-views" role="group" aria-label="View">
+            <button type="button" aria-pressed={showIndicators} onClick={() => setView("indicators")}>
+              Indicators
+            </button>
+            <button type="button" aria-pressed={!showIndicators} onClick={() => setView("steps")}>
+              All steps
+            </button>
+          </div>
+        )}
+
         <div className="web-editor-actions">
           <SymbioteButton variant="blue" onClick={save} disabled={isSaving || !isDirty}>
             <Save size={15} /> {isSaving ? "SAVING..." : isCopy ? "SAVE AS COPY" : "SAVE CHANGES"}
@@ -167,7 +187,11 @@ export default function WorkflowEditor({ template, templates, operators, robotOn
       )}
 
       <div className="web-editor-scroll">
-        <StepEditor steps={steps} templates={templates} onSniperMode={startPick} {...editorProps} />
+        {showIndicators ? (
+          <IndicatorBoard steps={steps} setSteps={setSteps} onUpdateStep={updateStep} onPick={startPick} />
+        ) : (
+          <StepEditor steps={steps} templates={templates} onSniperMode={startPick} {...editorProps} />
+        )}
       </div>
 
       {pick && (

@@ -11,7 +11,6 @@ import jakarta.annotation.PreDestroy;
 import org.springframework.stereotype.Service;
 
 import java.awt.GraphicsEnvironment;
-import java.awt.Point;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -31,7 +30,17 @@ public class RecordingService implements NativeMouseInputListener, NativeKeyList
     private boolean shiftPressed = false;
 
     private boolean isSingleClickCapture = false;
-    private CompletableFuture<Point> singleClickFuture;
+    private CompletableFuture<ClickTarget> singleClickFuture;
+
+    private final ScreenEye eye;
+    /** The screen when the button went down: once released, the click may already have changed the page. */
+    private String pressedImage;
+
+    public record ClickTarget(int x, int y, String image) {}
+
+    public RecordingService(ScreenEye eye) {
+        this.eye = eye;
+    }
 
     @PostConstruct
     public void init() {
@@ -57,7 +66,7 @@ public class RecordingService implements NativeMouseInputListener, NativeKeyList
         } catch (Exception e) {}
     }
 
-    public CompletableFuture<Point> captureSingleClick() {
+    public CompletableFuture<ClickTarget> captureSingleClick() {
         this.isSingleClickCapture = true;
         this.singleClickFuture = new CompletableFuture<>();
         System.out.println("[🎯] Sniper Mode Activated: Waiting for 1 click...");
@@ -103,11 +112,16 @@ public class RecordingService implements NativeMouseInputListener, NativeKeyList
     }
 
     @Override
+    public void nativeMousePressed(NativeMouseEvent e) {
+        if (isRecording || isSingleClickCapture) pressedImage = eye.remember(e.getX(), e.getY());
+    }
+
+    @Override
     public void nativeMouseClicked(NativeMouseEvent e) {
         if (isSingleClickCapture) {
             isSingleClickCapture = false;
             if (singleClickFuture != null) {
-                singleClickFuture.complete(new Point(e.getX(), e.getY()));
+                singleClickFuture.complete(new ClickTarget(e.getX(), e.getY(), pressedImage));
                 System.out.println("[🎯] Target Acquired -> X: " + e.getX() + " | Y: " + e.getY());
             }
             return;
@@ -127,6 +141,7 @@ public class RecordingService implements NativeMouseInputListener, NativeKeyList
             step.setType("CLICK");
             step.setXCoordinate(e.getX());
             step.setYCoordinate(e.getY());
+            step.setImage(pressedImage);
             if (rightClick) step.setActionName("RIGHT_CLICK");
             step.setDelay(Math.round(delay * 10.0) / 10.0);
 

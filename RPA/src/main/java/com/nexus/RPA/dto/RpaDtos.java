@@ -1,5 +1,6 @@
 package com.nexus.RPA.dto;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -24,6 +25,13 @@ public class RpaDtos {
         private Double delay;
         private String actionName;
         private String parameter;
+
+        /** What the screen shows around the click, see ScreenEye. */
+        private String image;
+
+        /** Row this step was read from: lets a learning run save its pictures. Never read from a request. */
+        @JsonIgnore
+        private Long id;
     }
 
     @Data
@@ -76,6 +84,8 @@ public class RpaDtos {
         private int queueSize;
         /** Last step that could not run as configured; empty when all went well. */
         private String lastError;
+        /** Good news about the last run, such as the pictures it learned. */
+        private String lastNotice;
         private List<QueueItemDto> queue;
     }
 }

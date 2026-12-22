@@ -6,6 +6,7 @@ import {
   ChevronUp, ChevronDown, Clock, Plus, CopyPlus, Keyboard
 } from "lucide-react";
 import { Step, Template } from "../../types";
+import ImageOptions from "./ImageOptions";
 import ModernSelect, { OptionGroup } from "../ui/ModernSelect";
 
 interface StepEditorProps {
@@ -29,6 +30,7 @@ const BUILTIN_GROUPS: OptionGroup[] = [
   {
     groupLabel: "Window & Screen Controls (Priority)",
     options: [
+      { value: "WAIT_FOR_IMAGE", label: "Wait Until a Part of the Screen Shows Up", type: "builtin" },
       { value: "MAXIMIZE_WINDOW", label: "Instant Maximize: Alt + Space + N (Agrandir 1-Click)", type: "builtin" },
       { value: "ALT_F4", label: "Force Close Active Window (Alt + F4)", type: "builtin" },
       { value: "FOCUS_WINDOW", label: "OS: Bring Window to Front (Citrix / Chrome / Excel)", type: "builtin" },
@@ -65,6 +67,7 @@ const BUILTIN_GROUPS: OptionGroup[] = [
   {
     groupLabel: "Mother Context & Data Transfer",
     options: [
+      { value: "COPY_EXCEL_IN_PARTS", label: "Copy Big Excel in Parts -> Mother Destination", type: "builtin" },
       { value: "SET_MOTHER_DESTINATION", label: "Set Mother Target Destination (Folder & Name)", type: "builtin" },
       { value: "SAVE_CLIPBOARD_TO_MOTHER_DESTINATION", label: "Save Clipboard to Mother Destination", type: "builtin" },
       { value: "TYPE_MOTHER_DESTINATION_FILE", label: "Type Mother File Path (File Open Dialog)", type: "builtin" },
@@ -161,6 +164,10 @@ const StepRow = memo(function StepRow({
   const isSaveLocal = isAction && step.actionName === "SAVE_CLIPBOARD_TO_CSV";
   const isCmdExecute = isAction && step.actionName === "OPEN_CHROME";
   const isSetMotherDest = isAction && step.actionName === "SET_MOTHER_DESTINATION";
+  const isWaitImage = isAction && step.actionName === "WAIT_FOR_IMAGE";
+  const excelOptions = isAction && step.actionName === "COPY_EXCEL_IN_PARTS"
+    ? parseJson(step.parameter?.startsWith("{") ? step.parameter : undefined, { rows: 10000, hashes: "stop" }, "hashes")
+    : null;
   const isFocusWin = isAction && step.actionName === "FOCUS_WINDOW";
 
   const saveData = isSaveLocal ? parseJson(step.parameter, { folder: "", filename: "" }, "filename") : null;
@@ -184,6 +191,12 @@ const StepRow = memo(function StepRow({
     } catch (error) {
       console.error("Failed to pick folder:", error);
     }
+  };
+
+  // The picture shows the old place, and the robot trusts it more than X/Y
+  const setCoordinate = (axis: "xCoordinate" | "yCoordinate", value: number) => {
+    onUpdateStep(index, axis, value);
+    if (step.image) onUpdateStep(index, "image", undefined);
   };
 
   const commitTeleport = () => {
@@ -260,7 +273,7 @@ const StepRow = memo(function StepRow({
                   <input
                     type="number"
                     value={step.xCoordinate || 0}
-                    onChange={(e) => onUpdateStep(index, "xCoordinate", Number(e.target.value))}
+                    onChange={(e) => setCoordinate("xCoordinate", Number(e.target.value))}
                   />
                 </div>
 
@@ -269,7 +282,7 @@ const StepRow = memo(function StepRow({
                   <input
                     type="number"
                     value={step.yCoordinate || 0}
-                    onChange={(e) => onUpdateStep(index, "yCoordinate", Number(e.target.value))}
+                    onChange={(e) => setCoordinate("yCoordinate", Number(e.target.value))}
                   />
                 </div>
 
@@ -290,6 +303,12 @@ const StepRow = memo(function StepRow({
                   groups={optionGroups}
                   onOpenChange={handleOpenChange}
                 />
+
+                {isWaitImage && (
+                  <button onClick={() => onSniperMode(index)} className="step-sniper-btn" title="Click what the robot must wait for">
+                    <Target size={14} className="sniper-icon" /> <span>{step.image ? "Pick again" : "Pick on screen"}</span>
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -327,6 +346,33 @@ const StepRow = memo(function StepRow({
         </div>
 
         {/* EXPANDABLE PARAMETER DRAWERS */}
+        {(step.type === "CLICK" || isWaitImage) && <ImageOptions step={step} index={index} onUpdateStep={onUpdateStep} />}
+
+        {excelOptions && (
+          <div className="step-param-drawer step-image-drawer">
+            <label>
+              Rows per part
+              <input
+                type="number"
+                min={100}
+                step={1000}
+                value={excelOptions.rows}
+                onChange={(e) => onUpdateStep(index, "parameter", JSON.stringify({ ...excelOptions, rows: Number(e.target.value) }))}
+              />
+            </label>
+            <label>
+              If a column is too narrow (####)
+              <select
+                value={excelOptions.hashes}
+                onChange={(e) => onUpdateStep(index, "parameter", JSON.stringify({ ...excelOptions, hashes: e.target.value }))}
+              >
+                <option value="stop">stop the run</option>
+                <option value="continue">copy it as it is</option>
+              </select>
+            </label>
+          </div>
+        )}
+
         {isFocusWin && (
           <div className="step-param-drawer">
             <span className="drawer-label">Window Title Keyword:</span>

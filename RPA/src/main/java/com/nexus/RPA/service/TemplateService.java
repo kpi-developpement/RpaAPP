@@ -5,6 +5,7 @@ import com.nexus.RPA.dto.RpaDtos.TemplateDto;
 import com.nexus.RPA.entity.StepEntity;
 import com.nexus.RPA.entity.TemplateEntity;
 import com.nexus.RPA.entity.UserEntity;
+import com.nexus.RPA.repository.StepRepository;
 import com.nexus.RPA.repository.TemplateRepository;
 import com.nexus.RPA.repository.UserRepository;
 import org.springframework.stereotype.Service;
@@ -18,9 +19,11 @@ public class TemplateService {
 
     private final TemplateRepository templateRepository;
     private final UserRepository userRepository;
+    private final StepRepository stepRepository;
 
-    public TemplateService(TemplateRepository templateRepository, UserRepository userRepository) {
+    public TemplateService(TemplateRepository templateRepository, UserRepository userRepository, StepRepository stepRepository) {
         this.templateRepository = templateRepository;
+        this.stepRepository = stepRepository;
         this.userRepository = userRepository;
     }
 
@@ -49,6 +52,7 @@ public class TemplateService {
             step.setDelay(stepDto.getDelay());
             step.setActionName(stepDto.getActionName());
             step.setParameter(stepDto.getParameter());
+            step.setImage(stepDto.getImage());
             return step;
         }).collect(Collectors.toList());
 
@@ -130,6 +134,14 @@ public class TemplateService {
         return convertToDto(anyMatch);
     }
 
+    /** Saves the pictures of a learning run. Steps edited meanwhile were replaced by new rows, and are left alone. */
+    @Transactional
+    public int saveImages(Map<Long, String> imagesByStepId) {
+        List<StepEntity> steps = stepRepository.findAllById(imagesByStepId.keySet());
+        steps.forEach(s -> s.setImage(imagesByStepId.get(s.getId())));
+        return steps.size();
+    }
+
     private TemplateDto convertToDto(TemplateEntity entity) {
         TemplateDto dto = new TemplateDto();
         dto.setId(entity.getId());
@@ -144,6 +156,8 @@ public class TemplateService {
             sDto.setDelay(step.getDelay());
             sDto.setActionName(step.getActionName());
             sDto.setParameter(step.getParameter());
+            sDto.setImage(step.getImage());
+            sDto.setId(step.getId());
             return sDto;
         }).collect(Collectors.toList()));
         return dto;
@@ -184,17 +198,7 @@ public class TemplateService {
             clone.getSteps().clear();
         }
 
-        List<StepEntity> clonedSteps = original.getSteps().stream().map(s -> {
-            StepEntity cs = new StepEntity();
-            cs.setOrderIndex(s.getOrderIndex());
-            cs.setType(s.getType());
-            cs.setXCoordinate(s.getXCoordinate());
-            cs.setYCoordinate(s.getYCoordinate());
-            cs.setDelay(s.getDelay());
-            cs.setActionName(s.getActionName());
-            cs.setParameter(s.getParameter());
-            return cs;
-        }).collect(Collectors.toList());
+        List<StepEntity> clonedSteps = original.getSteps().stream().map(StepEntity::copy).collect(Collectors.toList());
 
         clone.getSteps().addAll(clonedSteps);
         templateRepository.save(clone);
@@ -213,17 +217,7 @@ public class TemplateService {
                                     TemplateEntity subClone = new TemplateEntity();
                                     subClone.setName(subMacro.getName());
                                     subClone.setUser(targetUser);
-                                    List<StepEntity> subSteps = subMacro.getSteps().stream().map(subStep -> {
-                                        StepEntity scs = new StepEntity();
-                                        scs.setOrderIndex(subStep.getOrderIndex());
-                                        scs.setType(subStep.getType());
-                                        scs.setXCoordinate(subStep.getXCoordinate());
-                                        scs.setYCoordinate(subStep.getYCoordinate());
-                                        scs.setDelay(subStep.getDelay());
-                                        scs.setActionName(subStep.getActionName());
-                                        scs.setParameter(subStep.getParameter());
-                                        return scs;
-                                    }).collect(Collectors.toList());
+                                    List<StepEntity> subSteps = subMacro.getSteps().stream().map(StepEntity::copy).collect(Collectors.toList());
                                     subClone.getSteps().addAll(subSteps);
                                     templateRepository.save(subClone);
                                 }

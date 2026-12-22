@@ -149,9 +149,9 @@ export default function OrchestratorDashboard() {
 
   // Tell the operator when a step did not run as configured
   const lastError = playbackStatus?.lastError || "";
-  useEffect(() => {
-    if (lastError) showToast(lastError);
-  }, [lastError]);
+  const lastNotice = playbackStatus?.lastNotice || "";
+  const report = lastError || lastNotice;
+  const [dismissedReport, setDismissedReport] = useState("");
 
   const formatTimeEta = (seconds?: number) => {
     if (!seconds || seconds <= 0) return "00m 00s";
@@ -170,19 +170,20 @@ export default function OrchestratorDashboard() {
     loadData();
   };
 
-  const launch = async (name: string) => {
+  const launch = async (name: string, learn = false) => {
     if (!robotOnline) {
       alert("Target Robot Machine is offline! Verify the Robot PC IP in the top bar.");
       return;
     }
     try {
-      const res = await webApi.playTemplate(name);
+      const res = await webApi.playTemplate(name, learn);
+      setDismissedReport("");
       if (res.status === "QUEUED") {
         showToast(
           `QUEUED [#${res.queuePosition}] '${name}' — Starts in ~${formatTimeEta(res.estimatedWaitSeconds)}`
         );
       } else {
-        showToast(`LAUNCHING '${name}' ON REMOTE DESKTOP`);
+        showToast(learn ? `LEARNING '${name}': watch it until the end` : `LAUNCHING '${name}' ON REMOTE DESKTOP`);
       }
     } catch (error) {
       alert("Failed to trigger automation on target robot.");
@@ -195,6 +196,12 @@ export default function OrchestratorDashboard() {
     launchRef.current = launch;
   });
   const handleLaunch = useCallback((name: string) => launchRef.current(name), []);
+  const handleLearn = useCallback((name: string) => {
+    const message =
+      `Run "${name}" for real, and remember what the screen shows at every click?\n\n` +
+      "Watch it to the end. If a click lands in the wrong place, press Stop: nothing is remembered.";
+    if (window.confirm(message)) launchRef.current(name, true);
+  }, []);
 
   const handleCancelQueuedJob = async (jobId: string) => {
     try {
@@ -677,6 +684,7 @@ export default function OrchestratorDashboard() {
                     onDispatch={openDispatch}
                     onEdit={openEditor}
                     onLaunch={handleLaunch}
+                    onLearn={handleLearn}
                   />
                 );
               })}
@@ -796,6 +804,18 @@ export default function OrchestratorDashboard() {
           )}
         </AnimatePresence>
       </main>
+
+      {report && report !== dismissedReport && !editedTemplate && (
+        <div className={`web-run-report ${lastError ? "is-error" : ""}`} role={lastError ? "alert" : "status"}>
+          <p>
+            <strong>{lastError ? "Last run had a problem" : "Last run"}</strong>
+            {report}
+          </p>
+          <button type="button" onClick={() => setDismissedReport(report)}>
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {editedTemplate && (
         <WorkflowEditor

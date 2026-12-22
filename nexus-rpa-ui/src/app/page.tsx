@@ -226,7 +226,7 @@ export default function Dashboard() {
           setRecordedSteps(prev => {
             const next = [...prev];
             if (next[stepIndex]) {
-              next[stepIndex] = { ...next[stepIndex], xCoordinate: coords.x, yCoordinate: coords.y };
+              next[stepIndex] = { ...next[stepIndex], xCoordinate: coords.x, yCoordinate: coords.y, image: coords.image ?? undefined };
             }
             return next;
           });

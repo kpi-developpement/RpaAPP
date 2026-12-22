@@ -13,7 +13,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.awt.Point;
 import java.security.Principal;
 import java.util.List;
 import java.util.Map;
@@ -49,9 +48,8 @@ public class RpaController {
     }
 
     @GetMapping("/record/single-click")
-    public ResponseEntity<Map<String, Integer>> captureSingleClick() throws ExecutionException, InterruptedException {
-        Point p = recordingService.captureSingleClick().get();
-        return ResponseEntity.ok(Map.of("x", p.x, "y", p.y));
+    public ResponseEntity<RecordingService.ClickTarget> captureSingleClick() throws ExecutionException, InterruptedException {
+        return ResponseEntity.ok(recordingService.captureSingleClick().get());
     }
 
     @PostMapping("/templates")
@@ -90,13 +88,14 @@ public class RpaController {
     @PostMapping("/play/{templateName}")
     public ResponseEntity<PlayTriggerResponseDto> playTemplate(@PathVariable String templateName,
                                                                @RequestParam(defaultValue = "false") boolean exactTiming,
+                                                               @RequestParam(defaultValue = "false") boolean learn,
                                                                Principal principal) {
         if (!playbackService.canExecute()) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "This machine has no screen to run the robot on");
         }
         String user = getUsername(principal);
         TemplateDto template = templateService.getTemplateByNameAndUser(templateName, user);
-        PlayTriggerResponseDto response = playbackService.enqueueOrPlay(template, user, exactTiming);
+        PlayTriggerResponseDto response = playbackService.enqueueOrPlay(template, user, exactTiming, learn);
         return ResponseEntity.ok(response);
     }
 
