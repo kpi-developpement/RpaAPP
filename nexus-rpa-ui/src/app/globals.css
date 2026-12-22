@@ -1545,7 +1545,11 @@ nextjs-portal { display: none !important; }
 
 /* ───────────── BACKGROUND (grid via CSS, glow via composited layers) ───────────── */
 .nx-bg-root {
-  --bg-accent: 37, 99, 235;
+  /* opaque: whatever happens to the canvas, the page behind the content stays light */
+  background:
+    radial-gradient(60% 55% at 82% 8%, rgba(186, 230, 253, 0.55), transparent 70%),
+    radial-gradient(55% 60% at 8% 88%, rgba(191, 219, 254, 0.5), transparent 70%),
+    linear-gradient(170deg, #ffffff 0%, #f6faff 55%, #eaf3ff 100%);
   position: fixed;
   inset: 0;
   pointer-events: none;
@@ -1553,14 +1557,6 @@ nextjs-portal { display: none !important; }
   overflow: hidden;
   border-radius: 20px;
   contain: strict;
-}
-.nx-bg-grid {
-  position: absolute;
-  inset: 0;
-  /* dot centres land exactly on multiples of 48px (same as the physics grid) */
-  background-image: radial-gradient(circle at center, rgba(148, 163, 184, 0.38) 1px, transparent 1.4px);
-  background-size: 48px 48px;
-  background-position: -24px -24px;
 }
 .nx-bg-canvas {
   position: absolute;

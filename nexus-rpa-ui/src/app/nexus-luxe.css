@@ -204,17 +204,6 @@ svg[stroke="#94a3b8"] { stroke: var(--nx-faint); }
   100% { transform: translate3d(400%, 0, 0); }
 }
 
-/* ───────────── Background: blueprint grid ─────────────
-   Dots + every-4th-node "+" register marks are painted into ONE static layer
-   (multiple backgrounds) so the compositor only blends grid + canvas per frame. */
-.nx-bg-grid {
-  background-image:
-    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='192' height='192'><path d='M6 2v8M2 6h8' stroke='%232563eb' stroke-opacity='0.2' stroke-width='1.2' stroke-linecap='round'/></svg>"),
-    radial-gradient(circle at center, rgba(96, 130, 196, 0.4) 1px, transparent 1.45px);
-  background-size: 192px 192px, 48px 48px;
-  background-position: -6px -6px, -24px -24px;
-}
-
 /* ───────────── Titlebar hairline ───────────── */
 .titlebar { border-bottom-color: var(--nx-line); }
 .titlebar::after {

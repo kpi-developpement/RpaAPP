@@ -11,7 +11,7 @@ import ModernSelect, { OptionGroup } from "../ui/ModernSelect";
 interface StepEditorProps {
   steps: Step[];
   templates: Template[];
-  onUpdateStep: (index: number, field: keyof Step, value: any) => void;
+  onUpdateStep: (index: number, field: keyof Step, value: Step[keyof Step]) => void;
   onAddAction: (type: "CLICK" | "ACTION", atIndex?: number) => void;
   onRemoveStep: (index: number) => void;
   onDuplicateStep: (index: number) => void;
@@ -101,6 +101,9 @@ const BUILTIN_GROUPS: OptionGroup[] = [
     ]
   },
 ];
+
+/** The folder dialog only exists in the desktop app; on the web the path is typed. */
+const canBrowseFolders = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 const parseJson = <T extends object>(raw: string | undefined, fallback: T, plainKey: keyof T): T => {
   if (!raw) return fallback;
@@ -339,10 +342,19 @@ const StepRow = memo(function StepRow({
         {motherConfig && (
           <div className="step-param-drawer" style={{ flexDirection: "column", alignItems: "stretch", gap: "8px" }}>
             <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-              <button onClick={() => handleBrowseFolderForParam(step.parameter || "{}", "Project_Data.csv")} className="drawer-browse-btn">
-                <FolderOpen size={13} /> Choose Mother Folder
-              </button>
-              <span className="drawer-path-text">{motherConfig.folder}</span>
+              {canBrowseFolders() && (
+                <button onClick={() => handleBrowseFolderForParam(step.parameter || "{}", "Project_Data.csv")} className="drawer-browse-btn">
+                  <FolderOpen size={13} /> Choose Mother Folder
+                </button>
+              )}
+              <span className="drawer-label">Folder on the robot PC:</span>
+              <input
+                type="text"
+                aria-label="Folder on the robot PC"
+                value={motherConfig.folder}
+                onChange={(e) => onUpdateStep(index, "parameter", JSON.stringify({ ...motherConfig, folder: e.target.value }))}
+                placeholder="C:\Nexus_Data"
+              />
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
               <span className="drawer-label">Output CSV Filename:</span>
@@ -359,10 +371,19 @@ const StepRow = memo(function StepRow({
         {saveData && (
           <div className="step-param-drawer" style={{ flexDirection: "column", alignItems: "stretch", gap: "8px" }}>
             <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-              <button onClick={() => handleBrowseFolderForParam(step.parameter || "{}", "Extracted_Data.csv")} className="drawer-browse-btn">
-                <FolderOpen size={13} /> Select Destination Folder
-              </button>
-              <span className="drawer-path-text">{saveData.folder || "C:\\Nexus_Data"}</span>
+              {canBrowseFolders() && (
+                <button onClick={() => handleBrowseFolderForParam(step.parameter || "{}", "Extracted_Data.csv")} className="drawer-browse-btn">
+                  <FolderOpen size={13} /> Select Destination Folder
+                </button>
+              )}
+              <span className="drawer-label">Folder on the robot PC:</span>
+              <input
+                type="text"
+                aria-label="Folder on the robot PC"
+                value={saveData.folder}
+                onChange={(e) => onUpdateStep(index, "parameter", JSON.stringify({ ...saveData, folder: e.target.value }))}
+                placeholder="C:\Nexus_Data"
+              />
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
               <span className="drawer-label">File Name:</span>

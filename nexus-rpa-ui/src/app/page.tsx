@@ -20,6 +20,7 @@ import HeroSection from "../components/features/HeroSection";
 import EditorHeader from "../components/features/EditorHeader";
 import BatchModal from "../components/features/BatchModal";
 import { usePlaybackStatus } from "../hooks/usePlaybackStatus";
+import { useStepList } from "../hooks/useStepList";
 
 // ───────────────────────── helpers (hoisted: created once) ─────────────────────────
 const formatSeconds = (sec: number) => {
@@ -28,18 +29,13 @@ const formatSeconds = (sec: number) => {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 };
 
-/** Re-index steps, keeping object identity for steps whose index didn't change
- *  (lets the memoized StepEditor rows skip re-rendering). */
-const reindex = (steps: Step[]) =>
-  steps.map((s, i) => (s.orderIndex === i ? s : { ...s, orderIndex: i }));
-
 const MemoBackground = memo(InteractiveBackground);
 
 export default function Dashboard() {
   const [templates, setTemplates] = useState<Template[]>([]);
   const [isRecording, setIsRecording] = useState(false);
   const [countdown, setCountdown] = useState(0);
-  const [recordedSteps, setRecordedSteps] = useState<Step[]>([]);
+  const { steps: recordedSteps, setSteps: setRecordedSteps, editorProps } = useStepList();
   const [templateName, setTemplateName] = useState("");
   // Name of the workflow opened with Edit: saving over any OTHER one asks first
   const [editingName, setEditingName] = useState<string | null>(null);
@@ -241,7 +237,7 @@ export default function Dashboard() {
         }
       }
     }, 1000);
-  }, [minimizeToWidget, maximizeApp]);
+  }, [minimizeToWidget, maximizeApp, setRecordedSteps]);
 
   const handleStartRecording = (type: "sequence" | "macro") => {
     setRecordingType(type);
@@ -325,65 +321,6 @@ export default function Dashboard() {
   const handlePause = useCallback(async () => { await rpaApi.pausePlayback(); pokeStatus(); }, [pokeStatus]);
   const handleResume = useCallback(async () => { await rpaApi.resumePlayback(); pokeStatus(); }, [pokeStatus]);
   const handleStop = useCallback(async () => { await rpaApi.stopPlayback(); pokeStatus(); }, [pokeStatus]);
-
-  // ───────── Step editor handlers: stable identities + functional updates ─────────
-  const handleUpdateStep = useCallback((index: number, field: keyof Step, value: any) => {
-    setRecordedSteps(prev => {
-      const next = [...prev];
-      next[index] = { ...next[index], [field]: value };
-      return next;
-    });
-  }, []);
-
-  const handleMoveStep = useCallback((index: number, direction: "up" | "down") => {
-    setRecordedSteps(prev => {
-      const next = [...prev];
-      const target = direction === "up" ? index - 1 : index + 1;
-      if (target < 0 || target >= next.length) return prev;
-      [next[index], next[target]] = [next[target], next[index]];
-      return reindex(next);
-    });
-  }, []);
-
-  const handleDuplicateStep = useCallback((index: number) => {
-    setRecordedSteps(prev => {
-      const next = [...prev];
-      next.splice(index + 1, 0, { ...prev[index] });
-      return reindex(next);
-    });
-  }, []);
-
-  const handleMoveStepToPosition = useCallback((fromIndex: number, targetPosition: number) => {
-    setRecordedSteps(prev => {
-      const toIndex = targetPosition - 1;
-      if (fromIndex === toIndex || toIndex < 0 || toIndex >= prev.length) return prev;
-      const next = [...prev];
-      const [moved] = next.splice(fromIndex, 1);
-      next.splice(toIndex, 0, moved);
-      return reindex(next);
-    });
-  }, []);
-
-  const handlePasteToKeys = useCallback(() => {
-    setRecordedSteps(prev => prev.map(s => (s.actionName === "TYPE_TEXT" ? { ...s, actionName: "TYPE_KEYS" } : s)));
-  }, []);
-
-  const handleAddAction = useCallback((type: "CLICK" | "ACTION", atIndex?: number) => {
-    const newStep: Step = type === "CLICK"
-      ? { orderIndex: 0, type: "CLICK", delay: 2.0, xCoordinate: 0, yCoordinate: 0 }
-      : { orderIndex: 0, type: "ACTION", actionName: "CTRL_A", delay: 2.0 };
-
-    setRecordedSteps(prev => {
-      const next = [...prev];
-      if (atIndex !== undefined && atIndex >= 0 && atIndex <= next.length) next.splice(atIndex, 0, newStep);
-      else next.push(newStep);
-      return reindex(next);
-    });
-  }, []);
-
-  const handleRemoveStep = useCallback((index: number) => {
-    setRecordedSteps(prev => reindex(prev.filter((_, i) => i !== index)));
-  }, []);
 
   const filteredWidgetItems = useMemo(() => {
     const q = widgetSearch.toLowerCase();
@@ -849,14 +786,8 @@ export default function Dashboard() {
             <StepEditor
               steps={recordedSteps}
               templates={templates}
-              onUpdateStep={handleUpdateStep}
-              onAddAction={handleAddAction}
-              onRemoveStep={handleRemoveStep}
-              onDuplicateStep={handleDuplicateStep}
-              onMoveStepToPosition={handleMoveStepToPosition}
               onSniperMode={handleSniperMode}
-              onMoveStep={handleMoveStep}
-              onPasteToKeys={handlePasteToKeys}
+              {...editorProps}
             />
           </div>
         )}

@@ -131,6 +131,14 @@ export const webApi = {
     return res.data;
   },
 
+  /** Creates the template, or replaces the one the signed-in user has under the same name. */
+  saveTemplate: async (template: Template): Promise<Template> => {
+    const res = await axios.post(`${getServerApiUrl()}/api/v1/rpa/templates`, template, {
+      headers: getHeaders(),
+    });
+    return res.data;
+  },
+
   deleteTemplate: async (id: number): Promise<void> => {
     await axios.delete(`${getServerApiUrl()}/api/v1/rpa/templates/${id}`, {
       headers: getHeaders(),
@@ -156,6 +164,16 @@ export const webApi = {
       {},
       { headers: getHeaders(), params: { exactTiming: isExactTiming() } }
     );
+    return res.data;
+  },
+
+  /** Waits for the next mouse click on the robot PC and returns where it was. */
+  captureClick: async (signal: AbortSignal): Promise<{ x: number; y: number }> => {
+    const res = await axios.get(`${getRobotBaseUrl()}/api/v1/rpa/record/single-click`, {
+      headers: getHeaders(),
+      signal,
+      timeout: 60000,
+    });
     return res.data;
   },
 

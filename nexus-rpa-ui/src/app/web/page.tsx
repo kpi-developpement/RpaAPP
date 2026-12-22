@@ -8,6 +8,7 @@ import { useWebAuth } from "@/contexts/WebAuthContext";
 import InteractiveBackground from "@/components/animations/InteractiveBackground";
 import SymbioteButton from "@/components/ui/SymbioteButton";
 import TimingToggle from "@/components/ui/TimingToggle";
+import WorkflowEditor from "@/components/web/WorkflowEditor";
 import WorkflowCard from "@/components/web/WorkflowCard";
 import CyberHUDTelemetry from "@/components/ui/CyberHUDTelemetry";
 import Odometer from "@/components/ui/Odometer";
@@ -41,6 +42,7 @@ export default function OrchestratorDashboard() {
 
   const [dispatchTemplate, setDispatchTemplate] = useState<Template | null>(null);
   const [selectedTargetUsers, setSelectedTargetUsers] = useState<string[]>([]);
+  const [editedTemplate, setEditedTemplate] = useState<Template | null>(null);
   const [isDispatching, setIsDispatching] = useState(false);
 
   const usersByTemplate = useMemo(() => {
@@ -275,6 +277,25 @@ export default function OrchestratorDashboard() {
     [usersByTemplate]
   );
 
+  // Edit the version in the database now, not the one loaded when the page was opened
+  const openEditor = useCallback(async (template: Template) => {
+    try {
+      const fresh = await webApi.getTemplates();
+      setTemplates(fresh);
+      const current = fresh.find((t) => t.name === template.name);
+      if (current) setEditedTemplate(current);
+      else showToast(`'${template.name}' no longer exists.`);
+    } catch {
+      showToast("Could not load the workflow from the server. Try again.");
+    }
+  }, []);
+
+  const handleEditorSaved = async (message: string) => {
+    setEditedTemplate(null);
+    showToast(message);
+    await loadData();
+  };
+
   const handlePause = async () => { await webApi.pausePlayback(); };
   const handleResume = async () => { await webApi.resumePlayback(); };
   const handleStop = async () => { await webApi.stopPlayback(); };
@@ -297,7 +318,7 @@ export default function OrchestratorDashboard() {
 
   return (
     <div className="web-root">
-      <InteractiveBackground isBusy={isRobotBusy} isOnline={robotOnline} />
+      <InteractiveBackground isBusy={isRobotBusy} isOnline={robotOnline} isPaused={editedTemplate !== null} />
       <div className="web-vignette" />
 
       {/* FLOATING TOAST NOTIFICATION */}
@@ -654,6 +675,7 @@ export default function OrchestratorDashboard() {
                     robotOnline={robotOnline}
                     waitLabel={isRobotBusy ? formatTimeEta(totalWaitSeconds) : null}
                     onDispatch={openDispatch}
+                    onEdit={openEditor}
                     onLaunch={handleLaunch}
                   />
                 );
@@ -774,6 +796,17 @@ export default function OrchestratorDashboard() {
           )}
         </AnimatePresence>
       </main>
+
+      {editedTemplate && (
+        <WorkflowEditor
+          template={editedTemplate}
+          templates={templates}
+          operators={usersByTemplate.get(editedTemplate.name) ?? []}
+          robotOnline={robotOnline}
+          onClose={() => setEditedTemplate(null)}
+          onSaved={handleEditorSaved}
+        />
+      )}
 
       {/* DISPATCH TO OPERATORS MODAL */}
       <AnimatePresence>

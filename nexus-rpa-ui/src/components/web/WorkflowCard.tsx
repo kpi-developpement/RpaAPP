@@ -1,7 +1,7 @@
 "use client";
 
 import { memo } from "react";
-import { CheckCircle2, Clock, Cpu, Layers, Play, Send, Timer } from "lucide-react";
+import { CheckCircle2, Clock, Cpu, Layers, Pencil, Play, Send, Timer } from "lucide-react";
 import HoloCard3D from "@/components/ui/HoloCard3D";
 import SymbioteButton from "@/components/ui/SymbioteButton";
 import { Template } from "@/types";
@@ -16,10 +16,11 @@ interface CardBodyProps {
   assignedTo: string;
   durationLabel: string;
   onDispatch: (template: Template) => void;
+  onEdit: (template: Template) => void;
 }
 
 /** Everything above the launch button: never re-renders while a run is counting down. */
-const CardBody = memo(function CardBody({ template, isMacro, isAdmin, assignedTo, durationLabel, onDispatch }: CardBodyProps) {
+const CardBody = memo(function CardBody({ template, isMacro, isAdmin, assignedTo, durationLabel, onDispatch, onEdit }: CardBodyProps) {
   const steps = template.steps || [];
   const users = assignedTo ? assignedTo.split(",") : [];
 
@@ -39,9 +40,14 @@ const CardBody = memo(function CardBody({ template, isMacro, isAdmin, assignedTo
         </div>
 
         {isAdmin && (
-          <SymbioteButton variant="outline" onClick={() => onDispatch(template)}>
-            <Send size={12} /> DISPATCH
-          </SymbioteButton>
+          <div style={{ display: "flex", gap: "6px" }}>
+            <SymbioteButton variant="outline" onClick={() => onEdit(template)} aria-label={`Edit ${template.name}`}>
+              <Pencil size={12} /> EDIT
+            </SymbioteButton>
+            <SymbioteButton variant="outline" onClick={() => onDispatch(template)} title="Dispatch to operators" aria-label={`Dispatch ${template.name}`}>
+              <Send size={12} />
+            </SymbioteButton>
+          </div>
         )}
       </div>
 

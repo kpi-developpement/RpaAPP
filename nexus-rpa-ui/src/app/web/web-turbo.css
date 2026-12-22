@@ -570,3 +570,40 @@ body:has(.web-root) {
 @media (prefers-reduced-motion: reduce) {
   .holo-shine::before, .holo-laser-scan { animation: none !important; }
 }
+/* ───────────── Step editor (WorkflowEditor) ───────────── */
+.web-editor {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(170deg, #ffffff 0%, #f4f8ff 100%);
+}
+.web-editor-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px 18px;
+  padding: 14px 36px;
+  background: #ffffff;
+  border-bottom: 1px solid #dbeafe;
+}
+.web-editor-name { flex: 1 1 280px; display: flex; align-items: center; gap: 12px; }
+.web-editor-name span { font-size: 0.8rem; font-weight: 700; color: var(--nx-muted); white-space: nowrap; }
+.web-editor-name input { max-width: 460px; }
+.web-editor-operators { display: flex; align-items: center; gap: 8px; font-size: 0.82rem; font-weight: 600; cursor: pointer; }
+.web-editor-operators input { width: 16px; height: 16px; accent-color: #2563eb; cursor: pointer; }
+.web-editor-actions { display: flex; gap: 10px; }
+.web-editor-error { padding: 10px 36px; background: #fef2f2; color: #b91c1c; font-size: 0.84rem; font-weight: 600; }
+.web-editor-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 28px 24px 220px; }
+.web-editor .step-luxe-row > div:first-of-type,
+.web-editor .step-studio-header { flex-wrap: wrap; gap: 12px; }
+.web-editor-pick { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
+.web-editor-pick strong { font-size: 1.1rem; }
+.web-editor-pick p { font-size: 0.86rem; color: var(--nx-muted); }
+
+/* A permanent GPU layer per card is memory for nothing: only the hovered one moves */
+.transformer-prime-plate:not(:hover) { will-change: auto; }
+
+/* The rounded frame belongs to the desktop window, not to a browser tab */
+.web-root .nx-bg-root { border-radius: 0; }
