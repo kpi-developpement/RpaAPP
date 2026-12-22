@@ -48,28 +48,35 @@ export interface ReviewStep {
   templateName: string | null;
   stepNumber: number;
   type: string;
-  actionName: string | null;
   description: string;
-  xCoordinate: number | null;
-  yCoordinate: number | null;
-  hasImage: boolean;
-  verdict: StepVerdict;
-  /** "dx,dy,base64 jpeg": the screen around the click, which is at (dx, dy). */
-  view: string | null;
+  /** Null when it has not run yet. */
+  verdict: StepVerdict | null;
+  hasScreen: boolean;
 }
 
 export interface Review {
   ready: boolean;
   learning: boolean;
-  done: ReviewStep | null;
-  next: ReviewStep | null;
+  /** Position of the step about to run; one past the last when nothing is left. */
+  next: number;
+  steps: ReviewStep[] | null;
+}
+
+/** One screen of the robot PC. A click at (x, y) is at (x - left, y - top) in the picture. */
+export interface RobotScreen {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  clickedX: number | null;
+  clickedY: number | null;
+  image: string;
 }
 
 export interface StepFix {
-  xCoordinate?: number;
-  yCoordinate?: number;
-  image?: string;
-  parameter?: string;
+  step: Step;
+  /** Position of the step on whose screen the place was picked, 0 for the paused screen. */
+  pickedOn?: number;
 }
 
 export interface PlaybackStatus {

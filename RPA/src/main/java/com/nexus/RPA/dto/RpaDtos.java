@@ -36,6 +36,10 @@ public class RpaDtos {
         /** Workflow or macro this step belongs to. */
         @JsonIgnore
         private String templateName;
+
+        /** Delay as saved in the workflow; a run works with adjusted ones. */
+        @JsonIgnore
+        private Double savedDelay;
     }
 
     @Data
@@ -70,14 +74,15 @@ public class RpaDtos {
         private double estimatedWaitSeconds;
     }
 
-    /** What the user sees of a paused run: the step just done and the one about to run. */
+    /** What the user sees of a paused run. */
     @Data
     public static class ReviewDto {
         /** False while the robot is still finishing a step. */
         private boolean ready;
         private boolean learning;
-        private ReviewStepDto done;
-        private ReviewStepDto next;
+        /** Place of the step about to run, from 1; one past the last when nothing is left. */
+        private int next;
+        private List<ReviewStepDto> steps;
     }
 
     @Data
@@ -88,33 +93,33 @@ public class RpaDtos {
         /** Place in its own workflow or macro, from 1. */
         private int stepNumber;
         private String type;
-        private String actionName;
         private String description;
-
-        @JsonProperty("xCoordinate")
-        private Integer xCoordinate;
-
-        @JsonProperty("yCoordinate")
-        private Integer yCoordinate;
-
-        private boolean hasImage;
-        /** See PlaybackService.Verdict. */
+        /** See PlaybackService.Verdict; null when it has not run yet. */
         private String verdict;
-        /** The screen around the click: "dx,dy,base64 jpeg". */
-        private String view;
+        /** The screen as it was when this step clicked is available. */
+        private boolean hasScreen;
     }
 
-    /** Null fields are left as they are. The picture always goes with the position. */
+    /** One screen of the robot PC. Positions are those of the clicks, so its corner is not always 0,0. */
+    @Data
+    @AllArgsConstructor
+    public static class ScreenDto {
+        private int left;
+        private int top;
+        private int width;
+        private int height;
+        /** Where the robot clicked, null when it did not. */
+        private Integer clickedX;
+        private Integer clickedY;
+        /** base64 png */
+        private String image;
+    }
+
     @Data
     public static class StepFixDto {
-        @JsonProperty("xCoordinate")
-        private Integer xCoordinate;
-
-        @JsonProperty("yCoordinate")
-        private Integer yCoordinate;
-
-        private String image;
-        private String parameter;
+        private StepDto step;
+        /** Place of the step on whose screen the user clicked the position, 0 for the paused screen, null when not picked there. */
+        private Integer pickedOn;
     }
 
     @Data

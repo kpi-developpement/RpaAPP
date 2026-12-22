@@ -1,12 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import axios from "axios";
-import { AlertTriangle, CheckCircle2, HelpCircle, Play, RotateCcw, SkipForward, Target } from "lucide-react";
+import { AlertTriangle, Camera, CheckCircle2, Circle, HelpCircle, Play, Plus, RotateCcw, Save, SkipForward, Trash2 } from "lucide-react";
+import { BUILTIN_GROUPS, SingleStep } from "@/components/features/StepEditor";
 import SymbioteButton from "@/components/ui/SymbioteButton";
+import RobotScreenView from "@/components/web/RobotScreenView";
 import { useScreenPick } from "@/hooks/useScreenPick";
 import { webApi } from "@/services/webApi";
-import { Review, ReviewStep, StepFix, StepVerdict } from "@/types";
+import { Review, ReviewStep, RobotScreen, Step, StepVerdict } from "@/types";
 
 type Tone = "good" | "bad" | "check";
 
@@ -14,9 +16,9 @@ const VERDICTS: Record<StepVerdict, { tone: Tone; text: string }> = {
   FOUND: { tone: "good", text: "Right place: the robot saw the picture there." },
   MOVED: { tone: "good", text: "The target had moved, the robot followed it." },
   SAME: { tone: "good", text: "Same place and same look as earlier in this run." },
-  LEARNED: { tone: "check", text: "First time here, picture taken. Check that the red mark is on the right target." },
-  CHANGED: { tone: "check", text: "Looks different from earlier in this run. Check the red mark, it may be the wrong place." },
-  NO_PICTURE: { tone: "check", text: "No picture to compare with. Check that the red mark is on the right target." },
+  LEARNED: { tone: "check", text: "First time here, picture taken. Check that the mark is on the right target." },
+  CHANGED: { tone: "check", text: "Looks different from earlier in this run. Check the mark, it may be the wrong place." },
+  NO_PICTURE: { tone: "check", text: "No picture to compare with. Check that the mark is on the right target." },
   NOT_SEEN: { tone: "bad", text: "The picture was not on the screen, X/Y was clicked anyway." },
   DISPLAYED: { tone: "good", text: "The target is on the screen." },
   NOT_DISPLAYED: { tone: "bad", text: "The target is not on the screen yet, or another window is in front." },
@@ -26,114 +28,99 @@ const VERDICTS: Record<StepVerdict, { tone: Tone; text: string }> = {
 };
 
 const ICONS = { good: CheckCircle2, bad: AlertTriangle, check: HelpCircle };
-const isTyping = (s: ReviewStep) => s.actionName === "TYPE_TEXT" || s.actionName === "TYPE_KEYS";
+const SWITCH_SECONDS = 5; // time to bring the app to the front
 
-interface StepCardProps {
-  title: string;
-  step: ReviewStep;
-  onPick: () => void;
-  onFix: (fix: StepFix) => void;
-}
+const NEW_CLICK: Step = { orderIndex: 0, type: "CLICK", delay: 2 };
+const NEW_ACTION: Step = { orderIndex: 0, type: "ACTION", actionName: "ENTER", delay: 2 };
 
-function StepCard({ title, step, onPick, onFix }: StepCardProps) {
-  const [x, setX] = useState(String(step.xCoordinate ?? ""));
-  const [y, setY] = useState(String(step.yCoordinate ?? ""));
-  const [text, setText] = useState("");
+/** The robot says why it refused a change; anything else is the connection. */
+const reasonOf = (error: unknown) =>
+  (axios.isAxiosError(error) && error.response?.data?.message) || "The robot did not answer. Check that it is still connected, then try again.";
 
-  const isClick = step.type === "CLICK";
-  const verdict = step.type === "ACTION" && step.verdict === "NO_PICTURE" ? null : VERDICTS[step.verdict];
-  const Icon = verdict && ICONS[verdict.tone];
-  const [dx, dy, picture] = step.view?.split(",") ?? [];
-  const moved = Number(x) !== step.xCoordinate || Number(y) !== step.yCoordinate;
+const isPlaced = (step: Step) => step.type !== "CLICK" || (step.xCoordinate != null && step.yCoordinate != null);
+
+function StepList({ review, selected, onSelect }: { review: Review; selected: number; onSelect: (position: number) => void }) {
+  const list = useRef<HTMLOListElement>(null);
+  // Bring the paused place into view inside the list, without scrolling the page
+  useEffect(() => {
+    const item = list.current?.querySelector<HTMLElement>('[aria-current="true"]');
+    if (item && list.current) list.current.scrollTop = item.offsetTop - list.current.clientHeight / 2;
+  }, [selected]);
+
+  const label = (step: ReviewStep) =>
+    step.position === review.next ? "Next" : step.position === review.next - 1 ? "Just done" : null;
 
   return (
-    <section className="run-review-step" aria-label={title}>
-      <h4>
-        {title} <span>#{step.position}</span>
-      </h4>
-      <strong>{step.description}</strong>
-      {step.templateName && (
-        <p className="run-review-origin">
-          Step {step.stepNumber} of {step.templateName}
-        </p>
-      )}
-
-      {picture && (
-        <div className="run-review-view">
-          {/* eslint-disable-next-line @next/next/no-img-element -- an inline picture, nothing to optimise */}
-          <img src={`data:image/${picture.startsWith("iVBOR") ? "png" : "jpeg"};base64,${picture}`} alt="The screen around the click" />
-          <span style={{ left: `${dx}px`, top: `${dy}px` }} aria-hidden="true" />
-        </div>
-      )}
-
-      {verdict && Icon && (
-        <p className={`run-review-verdict is-${verdict.tone}`}>
-          <Icon size={16} aria-hidden="true" /> {verdict.text}
-        </p>
-      )}
-
-      {isClick && (
-        <form
-          className="run-review-fix"
-          onSubmit={(e) => {
-            e.preventDefault();
-            onFix({ xCoordinate: Number(x), yCoordinate: Number(y) });
-          }}
-        >
-          <button type="button" className="step-sniper-btn" onClick={onPick}>
-            <Target size={14} className="sniper-icon" /> <span>Pick the right place</span>
-          </button>
-          <label className="step-coord-pill">
-            <span>X</span>
-            <input type="number" required value={x} onChange={(e) => setX(e.target.value)} />
-          </label>
-          <label className="step-coord-pill">
-            <span>Y</span>
-            <input type="number" required value={y} onChange={(e) => setY(e.target.value)} />
-          </label>
-          {moved && <button className="step-tool-btn">Save X/Y</button>}
-        </form>
-      )}
-
-      {isTyping(step) && (
-        <form
-          className="run-review-fix"
-          onSubmit={(e) => {
-            e.preventDefault();
-            onFix({ parameter: text });
-          }}
-        >
-          <label className="run-review-text">
-            New text
-            <input type="text" className="web-input" value={text} onChange={(e) => setText(e.target.value)} />
-          </label>
-          {text && <button className="step-tool-btn">Save text</button>}
-        </form>
-      )}
-    </section>
+    <ol className="run-review-list" ref={list} aria-label="Steps of this run">
+      {review.steps?.map((step) => {
+        const tone = step.verdict ? VERDICTS[step.verdict].tone : null;
+        const Icon = tone ? ICONS[tone] : Circle;
+        return (
+          <li key={step.position}>
+            <button type="button" aria-current={step.position === selected} onClick={() => onSelect(step.position)}>
+              <Icon size={15} className={tone ? `is-${tone}` : "is-waiting"} aria-hidden="true" />
+              <span>
+                <strong>
+                  #{step.position} {step.description}
+                </strong>
+                <small>
+                  {step.templateName ? `${step.templateName}, step ${step.stepNumber}` : ""}
+                </small>
+              </span>
+              {label(step) && <em>{label(step)}</em>}
+            </button>
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 
-/** Shown while a run is paused: which steps, whether they look right, and a way to correct them. */
+/** Shown while a run is paused: every step, what the robot saw, and all the options to correct them. */
 export default function RunReview({ onSaved }: { onSaved: () => void }) {
   const [review, setReview] = useState<Review | null>(null);
   const [message, setMessage] = useState("");
-  const [version, setVersion] = useState(0); // a corrected step starts again from its new values
-  /** The step the user picked: their click was a real one, so it is already done on the screen. */
-  const [doneByHand, setDoneByHand] = useState<number | null>(null);
+  const [isBusy, setIsBusy] = useState(false);
+
+  const [selected, setSelected] = useState(0);
+  /** Set while a new step is being prepared next to the selected one. */
+  const [adding, setAdding] = useState<"before" | "after" | null>(null);
+  const [draft, setDraft] = useState<Step | null>(null);
+  const [isDirty, setIsDirty] = useState(false);
+  const [pickedOn, setPickedOn] = useState<number | undefined>();
+
+  /** 0 for the paused screen, else the step it belongs to. */
+  const [source, setSource] = useState(0);
+  const [screen, setScreen] = useState<{ source: number; picture: RobotScreen | null } | null>(null);
   const { startPick, pickOverlay } = useScreenPick();
 
+  const open = useCallback(async (from: Review, position: number) => {
+    const step = from.steps?.[position - 1];
+    setSelected(position);
+    setAdding(null);
+    setPickedOn(undefined);
+    setIsDirty(false);
+    setSource(step?.hasScreen ? position : 0);
+    setDraft(step ? await webApi.getReviewStep(position) : null);
+  }, []);
+
   // The robot may still be finishing a step when the pause is asked
+  const isReady = Boolean(review?.ready);
   useEffect(() => {
-    if (review?.ready) return;
+    if (isReady) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     const load = async () => {
       try {
         const res = await webApi.getReview();
         if (stopped) return;
-        setReview(res);
-        if (res.ready) return;
+        if (res.ready && res.steps) {
+          setReview(res);
+          // What went wrong is the step just done, unless the next one could not run
+          const failed = res.steps[res.next - 1]?.verdict === "FAILED";
+          return await open(res, failed ? res.next : Math.max(1, res.next - 1));
+        }
+        if (res.ready) return setMessage("The robot on this PC is an older version: update nexus-robot.jar to check steps here.");
       } catch (error) {
         if (stopped) return;
         const status = axios.isAxiosError(error) ? error.response?.status : undefined;
@@ -147,47 +134,131 @@ export default function RunReview({ onSaved }: { onSaved: () => void }) {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [review?.ready]);
+  }, [isReady, open]);
 
-  const fix = useCallback(
-    async (step: ReviewStep, change: StepFix): Promise<boolean> => {
-      try {
-        const saved = await webApi.fixStep(step.position, change);
-        setMessage(saved ? `Step #${step.position} corrected and saved.` : `Step #${step.position} corrected for this run only: the workflow was edited meanwhile, correct it there too.`);
-        setReview(await webApi.getReview());
-        setVersion((v) => v + 1);
-        if (saved) onSaved();
-        return true;
-      } catch {
-        setMessage(`Step #${step.position} was not corrected. Check that the run is still paused, then try again.`);
-        return false;
+  useEffect(() => {
+    if (!isReady) return;
+    let stopped = false;
+    webApi
+      .getReviewScreen(source)
+      .catch(() => null)
+      .then((picture) => !stopped && setScreen({ source, picture }));
+    return () => {
+      stopped = true;
+    };
+  }, [isReady, source, review]);
+
+  /** Runs one change at a time and tells the user what came out of it. */
+  const attempt = async (change: () => Promise<string>): Promise<boolean> => {
+    setIsBusy(true);
+    try {
+      setMessage(await change());
+      return true;
+    } catch (error) {
+      setMessage(reasonOf(error));
+      return false;
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const reload = async (position: number) => {
+    const res = await webApi.getReview();
+    setReview(res);
+    if (res.steps) await open(res, Math.max(1, Math.min(position, res.steps.length)));
+  };
+
+  const told = (what: string, saved: boolean) => {
+    if (saved) onSaved();
+    return saved ? `${what} and saved in the workflow.` : `${what} for this run only: the workflow was edited meanwhile, change it there too.`;
+  };
+
+  const save = () =>
+    attempt(async () => {
+      if (!draft) return "";
+      const fix = { step: draft, pickedOn };
+      if (!adding) {
+        const saved = await webApi.fixStep(selected, fix);
+        await reload(selected);
+        return told(`Step #${selected} corrected`, saved);
       }
-    },
-    [onSaved]
-  );
+      const before = adding === "before";
+      const saved = await webApi.insertStep(selected, before, fix);
+      const position = before ? selected : selected + 1;
+      await reload(position);
+      return told(`Step #${position} added`, saved);
+    });
 
-  const pick = async (step: ReviewStep) => {
-    try {
-      const place = await startPick(`step #${step.position}`);
-      if (!place) return;
-      const ok = await fix(step, { xCoordinate: place.x, yCoordinate: place.y, image: place.image });
-      if (ok) setDoneByHand(step.position);
-    } catch {
-      setMessage("No click was received from the robot PC. Try again, or type X and Y.");
-    }
+  const remove = () => {
+    if (!window.confirm(`Remove step #${selected} from this run and from its workflow?`)) return;
+    attempt(async () => {
+      const saved = await webApi.removeStep(selected);
+      await reload(selected);
+      return told(`Step #${selected} removed`, saved);
+    });
   };
 
-  const resume = async (from: number) => {
-    try {
+  const retake = () => {
+    setMessage(`Bring the app to the front now: the screen is taken in ${SWITCH_SECONDS} seconds.`);
+    attempt(async () => {
+      await webApi.retakeScreen(SWITCH_SECONDS);
+      setReview(await webApi.getReview());
+      setSource(0);
+      return "Screen taken. Click the right place on it.";
+    });
+  };
+
+  const mayLeave = () => !isDirty || window.confirm("Leave this step without saving your changes?");
+
+  const run = async (from: number) => {
+    if (isDirty && !(await save())) return;
+    attempt(async () => {
       await webApi.resumePlayback(from);
+      return "";
+    });
+  };
+
+  const change = useCallback((_: number, field: keyof Step, value: Step[keyof Step]) => {
+    setDraft((prev) => prev && { ...prev, [field]: value });
+    // X/Y typed by hand: the place no longer comes from the picture
+    if (field === "xCoordinate" || field === "yCoordinate") setPickedOn(undefined);
+    setIsDirty(true);
+  }, []);
+
+  const pickOnPicture = (x: number, y: number) => {
+    setDraft((prev) => prev && { ...prev, xCoordinate: x, yCoordinate: y, image: undefined });
+    setPickedOn(source);
+    setIsDirty(true);
+  };
+
+  const pickOnPc = async () => {
+    try {
+      const place = await startPick(adding ? "the new step" : `step #${selected}`);
+      if (!place) return;
+      setDraft((prev) => prev && { ...prev, xCoordinate: place.x, yCoordinate: place.y, image: place.image });
+      setPickedOn(undefined);
+      setIsDirty(true);
+      setMessage("Place taken. That was a real click on the robot PC: if it did this step's job, go on from the step after it.");
     } catch {
-      setMessage("The robot did not go on. Check that it is still connected, then try again.");
+      setMessage("No click was received from the robot PC. Try again, or click the picture.");
     }
   };
 
-  const { done, next } = review ?? {};
-  const here = next?.position ?? (done ? done.position + 1 : 1);
-  const goOn = doneByHand === here ? here + 1 : here;
+  const startAdding = (where: "before" | "after") => {
+    if (!mayLeave()) return;
+    setAdding(where);
+    setDraft(NEW_CLICK);
+    setPickedOn(undefined);
+    setIsDirty(false);
+  };
+
+  const step = review?.steps?.[selected - 1];
+  const count = review?.steps?.length ?? 0;
+  const next = review?.next ?? 1;
+  const verdict = step?.verdict && !(step.type === "ACTION" && step.verdict === "NO_PICTURE") ? VERDICTS[step.verdict] : null;
+  const VerdictIcon = verdict && ICONS[verdict.tone];
+  const hasPlace = draft?.type === "CLICK" || draft?.actionName === "WAIT_FOR_IMAGE";
+  const picture = screen?.source === source ? screen.picture : undefined;
 
   return (
     <div className="run-review" role="region" aria-label="Paused run">
@@ -196,47 +267,116 @@ export default function RunReview({ onSaved }: { onSaved: () => void }) {
         <p>Tip: press F9 on the robot PC to pause without leaving the app.</p>
       </header>
 
-      {message && (
-        <p className="run-review-message" role="status">
-          {message}
-        </p>
-      )}
+      <p className="run-review-message" role="status">
+        {message || (isReady ? "" : "The robot is finishing its current step...")}
+      </p>
 
-      {!review?.ready ? (
-        !message && <p className="run-review-message">The robot is finishing its current step...</p>
-      ) : (
+      {isReady && review && (
         <>
-          <div className="run-review-steps">
-            {done && (
-              <StepCard key={`d${done.position}-${version}`} title="Just done" step={done} onPick={() => pick(done)} onFix={(c) => fix(done, c)} />
-            )}
-            {next ? (
-              <StepCard key={`n${next.position}-${version}`} title="Next" step={next} onPick={() => pick(next)} onFix={(c) => fix(next, c)} />
-            ) : (
-              <section className="run-review-step">
-                <h4>Next</h4>
-                <strong>Nothing left: the run ends here.</strong>
+          <div className="run-review-body">
+            <StepList review={review} selected={selected} onSelect={(p) => p !== selected && mayLeave() && open(review, p).catch((e) => setMessage(reasonOf(e)))} />
+
+            {step && draft && (
+              <section className="run-review-detail" aria-label={adding ? "New step" : `Step ${selected}`}>
+                <h4>{adding ? `New step ${adding} #${selected}` : `#${selected} ${step.description}`}</h4>
+                {step.templateName && (
+                  <p className="run-review-origin">
+                    {adding ? `Goes into ${step.templateName}` : `Step ${step.stepNumber} of ${step.templateName}`}
+                    {step.templateName.startsWith("PROC_") && ": a change here counts everywhere this macro is used"}
+                  </p>
+                )}
+                {!adding && verdict && VerdictIcon && (
+                  <p className={`run-review-verdict is-${verdict.tone}`}>
+                    <VerdictIcon size={16} aria-hidden="true" /> {verdict.text}
+                  </p>
+                )}
+
+                {adding && (
+                  <fieldset className="run-review-choice">
+                    <legend>What does it do?</legend>
+                    {[NEW_CLICK, NEW_ACTION].map((kind) => (
+                      <label key={kind.type}>
+                        <input
+                          type="radio"
+                          name="new-step"
+                          checked={draft.type === kind.type}
+                          onChange={() => {
+                            setDraft(kind);
+                            setPickedOn(undefined);
+                          }}
+                        />
+                        {kind.type === "CLICK" ? "Click somewhere" : "Keyboard or other action"}
+                      </label>
+                    ))}
+                  </fieldset>
+                )}
+
+                <SingleStep step={draft} index={selected - 1} optionGroups={BUILTIN_GROUPS} onUpdateStep={change} onSniperMode={pickOnPc} />
+
+                <div className="run-review-tools">
+                  <SymbioteButton variant="blue" onClick={save} disabled={isBusy || !isPlaced(draft) || (!isDirty && !adding)}>
+                    <Save size={14} /> {adding ? "ADD STEP" : "SAVE STEP"}
+                  </SymbioteButton>
+                  {adding ? (
+                    <button type="button" className="step-tool-btn" onClick={() => open(review, selected).catch((e) => setMessage(reasonOf(e)))}>
+                      Cancel
+                    </button>
+                  ) : (
+                    <>
+                      <button type="button" className="step-tool-btn" onClick={() => startAdding("before")}>
+                        <Plus size={13} /> Add a step before
+                      </button>
+                      <button type="button" className="step-tool-btn" onClick={() => startAdding("after")}>
+                        <Plus size={13} /> Add a step after
+                      </button>
+                      <button type="button" className="step-tool-btn delete" onClick={remove} disabled={isBusy}>
+                        <Trash2 size={13} /> Remove
+                      </button>
+                    </>
+                  )}
+                </div>
+
+                <div className="run-review-tools">
+                  <strong>{hasPlace ? "Click the right place on the picture" : "What the robot PC showed"}</strong>
+                  {step.hasScreen && (
+                    <select aria-label="Which screen" value={source} onChange={(e) => setSource(Number(e.target.value))}>
+                      <option value={selected}>When step #{selected} clicked</option>
+                      <option value={0}>When paused</option>
+                    </select>
+                  )}
+                  <button type="button" className="step-tool-btn" onClick={retake} disabled={isBusy}>
+                    <Camera size={13} /> Take the screen again
+                  </button>
+                </div>
+                {picture ? (
+                  <RobotScreenView screen={picture} x={draft.xCoordinate} y={draft.yCoordinate} onPick={hasPlace ? pickOnPicture : undefined} />
+                ) : (
+                  <p className="run-review-origin">{picture === null ? "No picture of this moment. Take the screen again." : "Loading the screen..."}</p>
+                )}
+                {hasPlace && picture && (
+                  <p className="run-review-origin">
+                    Target not on the picture? Open the right page in the app, then take the screen again.
+                  </p>
+                )}
               </section>
             )}
           </div>
+
           <footer>
-            <SymbioteButton variant="blue" onClick={() => resume(goOn)}>
-              <Play size={14} fill="currentColor" /> {next ? `CONTINUE FROM #${goOn}` : "FINISH"}
+            <SymbioteButton variant="blue" onClick={() => run(next)} disabled={isBusy || adding !== null}>
+              <Play size={14} fill="currentColor" /> {next <= count ? `CONTINUE FROM #${next}` : "FINISH"}
             </SymbioteButton>
-            {done && (
-              <SymbioteButton variant="outline" onClick={() => resume(done.position)}>
-                <RotateCcw size={14} /> REDO #{done.position}
+            {selected !== next && (
+              <SymbioteButton variant="outline" onClick={() => run(selected)} disabled={isBusy || adding !== null}>
+                <RotateCcw size={14} /> RUN FROM #{selected}
               </SymbioteButton>
             )}
-            {next && doneByHand !== here && (
-              <SymbioteButton variant="outline" onClick={() => resume(next.position + 1)}>
-                <SkipForward size={14} /> SKIP #{next.position}
+            {next <= count && (
+              <SymbioteButton variant="outline" onClick={() => run(next + 1)} disabled={isBusy || adding !== null}>
+                <SkipForward size={14} /> SKIP #{next}
               </SymbioteButton>
             )}
-            <span>
-              {doneByHand ? `Your click already did #${doneByHand}: continue, no need to redo it. ` : ""}
-              You get 5 seconds to bring the app back to the front.
-            </span>
+            <span>{adding ? "Add or cancel the new step first." : "You get 5 seconds to bring the app back to the front."}</span>
           </footer>
         </>
       )}

@@ -10,10 +10,13 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -26,7 +29,8 @@ import java.util.function.BooleanSupplier;
 public class ScreenEye {
 
     static final int WIDTH = 160, HEIGHT = 64;
-    private static final int VIEW_WIDTH = 480, VIEW_HEIGHT = 240;
+    /** How long the mouse stays over the target, then away from it, while the target is not recognised. */
+    private static final double HOVER_SECONDS = 2.5;
     private static final int KEPT_FAILURES = 10;
 
     private Robot robot;
@@ -55,28 +59,60 @@ public class ScreenEye {
             Rectangle screen = allScreens();
             area.x = Math.max(screen.x, Math.min(area.x, screen.x + screen.width - WIDTH));
             area.y = Math.max(screen.y, Math.min(area.y, screen.y + screen.height - HEIGHT));
-            BufferedImage shot = robot.createScreenCapture(area);
-            if (ImageMatcher.contrast(Grey.of(shot)) < ImageMatcher.MIN_CONTRAST) return null;
-            ByteArrayOutputStream png = new ByteArrayOutputStream();
-            ImageIO.write(shot, "png", png);
-            return (x - area.x) + "," + (y - area.y) + "," + Base64.getEncoder().encodeToString(png.toByteArray());
+            return pack(robot.createScreenCapture(area), x - area.x, y - area.y);
         } catch (Exception e) {
             System.err.println("[-] Could not capture the click area: " + e.getMessage());
             return null;
         }
     }
 
-    /** A wider look around a point, for a person to check. Never stored. */
-    public String view(int x, int y) {
+    /** A whole screen, for a person to check. Kept in memory only. */
+    public record Shot(int left, int top, int width, int height, CompletableFuture<byte[]> png) {}
+
+    /** Takes the screen that holds this point, or the mouse when there is none. */
+    public Shot photograph(Integer x, Integer y) {
         if (robot == null) return null;
         try {
-            Rectangle area = new Rectangle(x - VIEW_WIDTH / 2, y - VIEW_HEIGHT / 2, VIEW_WIDTH, VIEW_HEIGHT).intersection(allScreens());
-            if (area.isEmpty()) return null;
-            ByteArrayOutputStream jpg = new ByteArrayOutputStream();
-            ImageIO.write(robot.createScreenCapture(area), "jpg", jpg);
-            return (x - area.x) + "," + (y - area.y) + "," + Base64.getEncoder().encodeToString(jpg.toByteArray());
+            Point at = x != null && y != null ? new Point(x, y) : MouseInfo.getPointerInfo().getLocation();
+            Rectangle area = GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice().getDefaultConfiguration().getBounds();
+            for (GraphicsDevice d : GraphicsEnvironment.getLocalGraphicsEnvironment().getScreenDevices()) {
+                Rectangle bounds = d.getDefaultConfiguration().getBounds();
+                if (bounds.contains(at)) area = bounds;
+            }
+            BufferedImage shot = robot.createScreenCapture(area);
+            // Compressing takes longer than capturing: do not make the click wait for it
+            return new Shot(area.x, area.y, shot.getWidth(), shot.getHeight(), CompletableFuture.supplyAsync(() -> toPng(shot)));
         } catch (Exception e) {
+            System.err.println("[-] Could not capture the screen: " + e.getMessage());
             return null;
+        }
+    }
+
+    /** Same as remember, on a screen taken earlier. */
+    public String remember(Shot shot, int x, int y) {
+        try {
+            BufferedImage screen = ImageIO.read(new ByteArrayInputStream(shot.png().join()));
+            int left = Math.max(0, Math.min(x - shot.left() - WIDTH / 2, shot.width() - WIDTH));
+            int top = Math.max(0, Math.min(y - shot.top() - HEIGHT / 2, shot.height() - HEIGHT));
+            return pack(screen.getSubimage(left, top, WIDTH, HEIGHT), x - shot.left() - left, y - shot.top() - top);
+        } catch (Exception e) {
+            System.err.println("[-] Could not use the saved screen: " + e.getMessage());
+            return null;
+        }
+    }
+
+    private static String pack(BufferedImage area, int dx, int dy) {
+        if (ImageMatcher.contrast(Grey.of(area)) < ImageMatcher.MIN_CONTRAST) return null;
+        return dx + "," + dy + "," + Base64.getEncoder().encodeToString(toPng(area));
+    }
+
+    private static byte[] toPng(BufferedImage image) {
+        try {
+            ByteArrayOutputStream png = new ByteArrayOutputStream();
+            ImageIO.write(image, "png", png);
+            return png.toByteArray();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
         }
     }
 
@@ -114,8 +150,13 @@ public class ScreenEye {
         if (robot == null) return null;
         Picture p = Picture.parse(image);
         Rectangle screen = allScreens();
-        robot.mouseMove(x, y); // buttons change under the mouse, as they did when the picture was taken
-        long deadline = System.nanoTime() + (long) (seconds * 1e9);
+        // Buttons change under the mouse. A picture taken by a click shows that, one picked on a saved screen does not
+        PointerInfo mouse = MouseInfo.getPointerInfo(); // null when there is no mouse
+        Point away = mouse != null ? mouse.getLocation() : new Point(x, y);
+        if (away.distance(x, y) < WIDTH) away = new Point(x > screen.x + screen.width / 2 ? x - 2 * WIDTH : x + 2 * WIDTH, y);
+        robot.mouseMove(x, y);
+        boolean over = true;
+        long start = System.nanoTime(), deadline = start + (long) (seconds * 1e9);
         Match previous = null;
         do {
             if (!keepGoing.getAsBoolean()) return null;
@@ -123,6 +164,11 @@ public class ScreenEye {
             Match m = ImageMatcher.find(now, p.pixels, x - p.dx - screen.x, y - p.dy - screen.y);
             if (m != null && previous != null && Math.abs(m.x() - previous.x()) <= 1 && Math.abs(m.y() - previous.y()) <= 1) {
                 return new Point(m.x() + p.dx + screen.x, m.y() + p.dy + screen.y);
+            }
+            boolean shouldBeOver = (long) ((System.nanoTime() - start) / 1e9 / HOVER_SECONDS) % 2 == 0;
+            if (m == null && shouldBeOver != over) {
+                over = shouldBeOver;
+                robot.mouseMove(over ? x : away.x, over ? y : away.y);
             }
             previous = m;
             robot.delay(m != null ? 150 : 250);

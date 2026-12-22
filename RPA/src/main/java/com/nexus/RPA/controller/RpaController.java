@@ -3,6 +3,7 @@ package com.nexus.RPA.controller;
 import com.nexus.RPA.dto.RpaDtos.PlayTriggerResponseDto;
 import com.nexus.RPA.dto.RpaDtos.PlaybackStatusDto;
 import com.nexus.RPA.dto.RpaDtos.ReviewDto;
+import com.nexus.RPA.dto.RpaDtos.ScreenDto;
 import com.nexus.RPA.dto.RpaDtos.StepDto;
 import com.nexus.RPA.dto.RpaDtos.StepFixDto;
 import com.nexus.RPA.dto.RpaDtos.TemplateDto;
@@ -18,6 +19,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.security.Principal;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 
 @RestController
@@ -138,14 +140,65 @@ public class RpaController {
         return ResponseEntity.ok(playbackService.getReview());
     }
 
-    /** Corrects a step of the paused run, in the run and in the saved workflow. */
+    @GetMapping("/play/review/{position}")
+    public ResponseEntity<StepDto> getReviewStep(@PathVariable int position, Principal principal) {
+        requireAdmin(principal);
+        return ResponseEntity.ok(whilePaused(() -> playbackService.getReviewStep(position)));
+    }
+
+    /** @param position 0 for the screen when the run was paused */
+    @GetMapping("/play/review/{position}/screen")
+    public ResponseEntity<ScreenDto> getReviewScreen(@PathVariable int position, Principal principal) {
+        requireAdmin(principal);
+        ScreenDto screen = whilePaused(() -> playbackService.getScreen(position));
+        return screen != null ? ResponseEntity.ok(screen) : ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/play/review/screen")
+    public ResponseEntity<Void> retakeScreen(@RequestParam(defaultValue = "0") int wait, Principal principal) {
+        requireAdmin(principal);
+        whilePaused(() -> {
+            playbackService.retakeScreen(wait);
+            return null;
+        });
+        return ResponseEntity.noContent().build();
+    }
+
+    // Changes to the paused run also go into the saved workflow; "saved" is false when it was edited meanwhile
+
     @PutMapping("/play/review/{position}")
     public ResponseEntity<Map<String, Boolean>> fixStep(@PathVariable int position, @RequestBody StepFixDto fix, Principal principal) {
         requireAdmin(principal);
+        return ResponseEntity.ok(Map.of("saved", whilePaused(() -> playbackService.fixStep(position, fix))));
+    }
+
+    @PostMapping("/play/review/{position}")
+    public ResponseEntity<Map<String, Boolean>> insertStep(@PathVariable int position, @RequestParam(defaultValue = "false") boolean before,
+                                                           @RequestBody StepFixDto fix, Principal principal) {
+        requireAdmin(principal);
+        return ResponseEntity.ok(Map.of("saved", whilePaused(() -> playbackService.insertStep(position, before, fix))));
+    }
+
+    @DeleteMapping("/play/review/{position}")
+    public ResponseEntity<Map<String, Boolean>> removeStep(@PathVariable int position, Principal principal) {
+        requireAdmin(principal);
+        return ResponseEntity.ok(Map.of("saved", whilePaused(() -> playbackService.removeStep(position))));
+    }
+
+    /** Spring leaves the reason out of its own error answers. */
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<Map<String, String>> tellReason(ResponseStatusException e) {
+        return ResponseEntity.status(e.getStatusCode()).body(Map.of("message", String.valueOf(e.getReason())));
+    }
+
+    /** A refused change is told to the user in plain words. */
+    private <T> T whilePaused(Callable<T> change) {
         try {
-            return ResponseEntity.ok(Map.of("saved", playbackService.fixStep(position, fix)));
+            return change.call();
         } catch (IllegalStateException e) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, e.getMessage());
+        } catch (Exception e) {
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "The change failed", e);
         }
     }
 

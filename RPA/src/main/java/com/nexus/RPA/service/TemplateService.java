@@ -142,17 +142,59 @@ public class TemplateService {
         return steps.size();
     }
 
-    /** Saves one step corrected during a run, except its delay: the run works with adjusted ones. @return false when the workflow was edited meanwhile */
+    private static void fill(StepEntity step, StepDto dto) {
+        step.setType(dto.getType());
+        step.setXCoordinate(dto.getXCoordinate());
+        step.setYCoordinate(dto.getYCoordinate());
+        step.setDelay(dto.getSavedDelay() != null ? dto.getSavedDelay() : dto.getDelay());
+        step.setActionName(dto.getActionName());
+        step.setParameter(dto.getParameter());
+        step.setImage(dto.getImage());
+    }
+
+    /** Saves one step corrected during a run. @return false when the workflow was edited meanwhile */
     @Transactional
     public boolean updateStep(StepDto dto) {
         if (dto.getId() == null) return false;
         return stepRepository.findById(dto.getId()).map(step -> {
-            step.setXCoordinate(dto.getXCoordinate());
-            step.setYCoordinate(dto.getYCoordinate());
-            step.setParameter(dto.getParameter());
-            step.setImage(dto.getImage());
+            fill(step, dto);
             return true;
         }).orElse(false);
+    }
+
+    /**
+     * Adds a step next to another one, during a run.
+     *
+     * @return the rows of the workflow in their new order, or an empty list when it was edited meanwhile
+     */
+    @Transactional
+    public List<Long> insertStep(Long neighbourId, boolean before, StepDto dto) {
+        TemplateEntity template = neighbourId == null ? null : templateRepository.findByStepId(neighbourId).orElse(null);
+        if (template == null) return List.of();
+        List<StepEntity> steps = template.getSteps();
+        int at = 0;
+        while (!steps.get(at).getId().equals(neighbourId)) at++;
+        StepEntity added = new StepEntity();
+        fill(added, dto);
+        steps.add(before ? at : at + 1, stepRepository.save(added));
+        return renumber(template);
+    }
+
+    /** Takes a step out during a run. @return as insertStep */
+    @Transactional
+    public List<Long> removeStep(Long id) {
+        TemplateEntity template = id == null ? null : templateRepository.findByStepId(id).orElse(null);
+        if (template == null) return List.of();
+        if (template.getSteps().size() == 1) throw new IllegalStateException("It is the only step of " + template.getName());
+        template.getSteps().removeIf(s -> s.getId().equals(id));
+        return renumber(template);
+    }
+
+    private List<Long> renumber(TemplateEntity template) {
+        List<StepEntity> steps = template.getSteps();
+        for (int i = 0; i < steps.size(); i++) steps.get(i).setOrderIndex(i);
+        templateRepository.saveAndFlush(template);
+        return steps.stream().map(StepEntity::getId).toList();
     }
 
     private TemplateDto convertToDto(TemplateEntity entity) {
@@ -171,6 +213,7 @@ public class TemplateService {
             sDto.setParameter(step.getParameter());
             sDto.setImage(step.getImage());
             sDto.setId(step.getId());
+            sDto.setSavedDelay(step.getDelay());
             sDto.setTemplateName(entity.getName());
             return sDto;
         }).collect(Collectors.toList()));

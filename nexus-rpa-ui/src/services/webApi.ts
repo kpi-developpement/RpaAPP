@@ -1,5 +1,5 @@
 import axios from "axios";
-import { Template, PlaybackStatus, PlayTriggerResponse, Review, StepFix } from "../types";
+import { Template, PlaybackStatus, PlayTriggerResponse, Review, RobotScreen, Step, StepFix } from "../types";
 import { isExactTiming } from "./runSettings";
 
 // 1. MASTER SERVER API (Pour Auth, Users, Templates)
@@ -210,9 +210,36 @@ export const webApi = {
     return res.data;
   },
 
-  /** @returns false when only this run was corrected, because the workflow was edited meanwhile */
+  /** A step of the paused run, as saved in its workflow. */
+  getReviewStep: async (position: number): Promise<Step> => {
+    const res = await axios.get(`${getRobotBaseUrl()}/api/v1/rpa/play/review/${position}`, { headers: getHeaders() });
+    return res.data;
+  },
+
+  /** What the robot PC showed when a step clicked, or when the run was paused (0). */
+  getReviewScreen: async (position: number): Promise<RobotScreen | null> => {
+    const res = await axios.get(`${getRobotBaseUrl()}/api/v1/rpa/play/review/${position}/screen`, { headers: getHeaders() });
+    return res.status === 204 ? null : res.data;
+  },
+
+  retakeScreen: async (waitSeconds: number): Promise<void> => {
+    await axios.post(`${getRobotBaseUrl()}/api/v1/rpa/play/review/screen`, {}, { headers: getHeaders(), params: { wait: waitSeconds } });
+  },
+
+  // Each change goes into the paused run and the saved workflow.
+  // They return false when only the run was changed, because the workflow was edited meanwhile.
   fixStep: async (position: number, fix: StepFix): Promise<boolean> => {
     const res = await axios.put(`${getRobotBaseUrl()}/api/v1/rpa/play/review/${position}`, fix, { headers: getHeaders() });
+    return res.data.saved;
+  },
+
+  insertStep: async (position: number, before: boolean, fix: StepFix): Promise<boolean> => {
+    const res = await axios.post(`${getRobotBaseUrl()}/api/v1/rpa/play/review/${position}`, fix, { headers: getHeaders(), params: { before } });
+    return res.data.saved;
+  },
+
+  removeStep: async (position: number): Promise<boolean> => {
+    const res = await axios.delete(`${getRobotBaseUrl()}/api/v1/rpa/play/review/${position}`, { headers: getHeaders() });
     return res.data.saved;
   },
 

@@ -1,6 +1,7 @@
 package com.nexus.RPA.service;
 
 import com.nexus.RPA.dto.RpaDtos.ReviewDto;
+import com.nexus.RPA.dto.RpaDtos.ReviewStepDto;
 import com.nexus.RPA.dto.RpaDtos.StepDto;
 import com.nexus.RPA.dto.RpaDtos.StepFixDto;
 import com.nexus.RPA.dto.RpaDtos.TemplateDto;
@@ -11,12 +12,14 @@ import org.mockito.InOrder;
 import java.awt.Point;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -202,12 +205,35 @@ class PlaybackServiceTest {
         return playback.getReview();
     }
 
-    private static StepFixDto moveTo(int x, int y, String image) {
+    private StepFixDto moveTo(int position, int x, int y, String image) {
+        StepDto step = playback.getReviewStep(position);
+        step.setXCoordinate(x);
+        step.setYCoordinate(y);
+        step.setImage(image);
+        return fix(step, null);
+    }
+
+    private static StepFixDto fix(StepDto step, Integer pickedOn) {
         StepFixDto fix = new StepFixDto();
-        fix.setXCoordinate(x);
-        fix.setYCoordinate(y);
-        fix.setImage(image);
+        fix.setStep(step);
+        fix.setPickedOn(pickedOn);
         return fix;
+    }
+
+    /** A step as read from the database. */
+    private static StepDto row(long id, int order, StepDto step) {
+        step.setId(id);
+        step.setOrderIndex(order);
+        step.setSavedDelay(step.getDelay());
+        step.setTemplateName("PROC_A");
+        return step;
+    }
+
+    private void pauseAt(String action) {
+        when(robot.executeSpecialAction(action)).thenAnswer(i -> {
+            playback.pause();
+            return true;
+        }).thenReturn(true);
     }
 
     @Test
@@ -226,13 +252,13 @@ class PlaybackServiceTest {
         playback.enqueueOrPlay(template("T", wrong, step("ACTION", "PAUSE_HERE", null, 0), step("ACTION", "ENTER", null, 0), wrong), "u", true, true);
         ReviewDto review = pausedReview();
         assertTrue(review.isLearning());
-        assertEquals(2, review.getDone().getPosition());
-        assertEquals("ENTER", review.getNext().getActionName());
+        assertEquals(3, review.getNext());
+        assertEquals(List.of("LEARNED", "DONE"), review.getSteps().stream().limit(2).map(ReviewStepDto::getVerdict).toList());
+        assertNull(review.getSteps().get(2).getVerdict());
         verify(robot, never()).executeSpecialAction("ENTER");
 
-        assertTrue(playback.fixStep(1, moveTo(99, 88, null)));
-        assertTrue(playback.fixStep(2, new StepFixDto()));
-        assertEquals("CORRECTED", playback.getReview().getDone().getVerdict());
+        assertTrue(playback.fixStep(1, moveTo(1, 99, 88, null)));
+        assertEquals("CORRECTED", playback.getReview().getSteps().get(0).getVerdict());
         playback.resume(1, 0);
         awaitIdle();
 
@@ -255,8 +281,8 @@ class PlaybackServiceTest {
         });
         playback.enqueueOrPlay(template("T", withImage(step("CLICK", null, null, 0), null), step("ACTION", "ENTER", null, 0)), "u", true, false);
         ReviewDto review = pausedReview();
-        assertNull(review.getDone());
-        assertEquals("NOT_DISPLAYED", review.getNext().getVerdict());
+        assertEquals(1, review.getNext());
+        assertEquals("NOT_DISPLAYED", review.getSteps().get(0).getVerdict());
 
         playback.resume(2, 0);
         awaitIdle();
@@ -270,10 +296,10 @@ class PlaybackServiceTest {
         when(eye.waitFor(anyString(), eq(10), anyInt(), anyDouble(), any())).thenReturn(null);
         when(eye.waitFor(anyString(), eq(50), anyInt(), anyDouble(), any())).thenReturn(new Point(50, 60));
         playback.enqueueOrPlay(template("T", withImage(step("CLICK", null, null, 0), null)), "u", true, true);
-        assertEquals("FAILED", pausedReview().getNext().getVerdict());
+        assertEquals("FAILED", pausedReview().getSteps().get(0).getVerdict());
         assertTrue(playback.getStatus().getLastError().contains("paused so you can correct it"));
 
-        playback.fixStep(1, moveTo(50, 60, "80,32,new"));
+        playback.fixStep(1, moveTo(1, 50, 60, "80,32,new"));
         playback.resume(null, 0);
         awaitIdle();
         verify(robot).mouseClick(50, 60);
@@ -283,15 +309,90 @@ class PlaybackServiceTest {
     @Test
     void theLastStepCanBeDoneAgainAndNothingCanBeChangedWhileRunning() throws Exception {
         when(robot.executeSpecialAction("PAUSE_HERE")).thenAnswer(i -> {
-            assertThrows(IllegalStateException.class, () -> playback.fixStep(1, moveTo(1, 1, null)));
+            assertThrows(IllegalStateException.class, () -> playback.fixStep(1, fix(step("ACTION", "ENTER", null, 0), null)));
             playback.pause();
             assertThrows(IllegalStateException.class, () -> playback.resume(1, 0));
             return true;
         }).thenReturn(true);
         playback.enqueueOrPlay(template("T", step("ACTION", "PAUSE_HERE", null, 0)), "u", true, false);
-        assertNull(pausedReview().getNext());
+        assertEquals(2, pausedReview().getNext());
         playback.resume(1, 0);
         awaitIdle();
         verify(robot, times(2)).executeSpecialAction("PAUSE_HERE");
+    }
+
+    @Test
+    void aMissingStepAddedInAMacroRunsEverywhereItIsStillToRun() throws Exception {
+        pauseAt("PAUSE_HERE");
+        when(templates.insertStep(eq(1L), eq(false), any())).thenReturn(List.of(1L, 9L, 2L));
+        when(eye.remember(any(), eq(300), eq(200))).thenReturn("80,32,cropped");
+        when(eye.waitFor(eq("80,32,cropped"), anyInt(), anyInt(), anyDouble(), any())).thenReturn(new Point(300, 200));
+        when(eye.photograph(any(), any())).thenReturn(new ScreenEye.Shot(0, 0, 10, 10, CompletableFuture.completedFuture(new byte[]{1})));
+        playback.enqueueOrPlay(template("T",
+                row(1, 0, step("ACTION", "PAUSE_HERE", null, 0)), row(2, 1, step("ACTION", "ENTER", null, 0)),
+                row(1, 0, step("ACTION", "PAUSE_HERE", null, 0)), row(2, 1, step("ACTION", "ENTER", null, 0))), "u", true, false);
+        assertEquals(2, pausedReview().getNext());
+        assertEquals("AQ==", playback.getScreen(0).getImage());
+
+        StepDto download = step("CLICK", null, null, 0);
+        download.setXCoordinate(300);
+        download.setYCoordinate(200);
+        assertTrue(playback.insertStep(1, false, fix(download, 0)));
+        ReviewDto review = playback.getReview();
+        assertEquals(6, review.getSteps().size());
+        assertEquals(2, review.getNext());
+        assertEquals(List.of(1, 2, 3, 1, 2, 3), review.getSteps().stream().map(ReviewStepDto::getStepNumber).toList());
+
+        playback.resume(null, 0);
+        awaitIdle();
+        InOrder order = inOrder(robot);
+        for (int i = 0; i < 2; i++) {
+            order.verify(robot).executeSpecialAction("PAUSE_HERE");
+            order.verify(robot).mouseClick(300, 200);
+            order.verify(robot).executeSpecialAction("ENTER");
+        }
+    }
+
+    @Test
+    void removingAStepAlreadyDoneKeepsThePlaceInTheRun() throws Exception {
+        pauseAt("PAUSE_HERE");
+        when(templates.removeStep(1L)).thenReturn(List.of(2L, 3L));
+        playback.enqueueOrPlay(template("T", row(1, 0, step("ACTION", "ESC", null, 0)), row(2, 1, step("ACTION", "PAUSE_HERE", null, 0)),
+                row(3, 2, step("ACTION", "ENTER", null, 0))), "u", true, false);
+        assertEquals(3, pausedReview().getNext());
+        assertTrue(playback.removeStep(1));
+        assertEquals(2, playback.getReview().getNext());
+        playback.resume(null, 0);
+        awaitIdle();
+        verify(robot, times(1)).executeSpecialAction("PAUSE_HERE");
+        verify(robot, times(1)).executeSpecialAction("ENTER");
+    }
+
+    @Test
+    void theDelayIsShownAndSavedAsWrittenNotAsAdjusted() throws Exception {
+        pauseAt("PAUSE_HERE");
+        playback.enqueueOrPlay(template("T", row(1, 0, step("ACTION", "PAUSE_HERE", null, 0.3)), row(2, 1, step("ACTION", "ENTER", null, 60))), "u", false, false);
+        pausedReview();
+        StepDto first = playback.getReviewStep(1), next = playback.getReviewStep(2);
+        assertEquals(0.3, first.getDelay());
+        next.setDelay(0.5);
+        playback.fixStep(2, fix(next, null));
+        verify(templates).updateStep(argThat(s -> s.getSavedDelay() == 0.5));
+        playback.resume(null, 0);
+        awaitIdle();
+        verify(robot).executeSpecialAction("ENTER");
+    }
+
+    @Test
+    void anIncompleteStepIsRefused() throws Exception {
+        pauseAt("PAUSE_HERE");
+        playback.enqueueOrPlay(template("T", row(1, 0, step("ACTION", "PAUSE_HERE", null, 0))), "u", true, false);
+        pausedReview();
+        StepDto nowhere = step("CLICK", null, null, 0);
+        nowhere.setXCoordinate(null);
+        assertThrows(IllegalStateException.class, () -> playback.insertStep(1, false, fix(nowhere, null)));
+        assertThrows(IllegalStateException.class, () -> playback.insertStep(1, false, fix(step("ACTION", "CUSTOM_PROC_X", null, 0), null)));
+        verify(templates, never()).insertStep(any(), anyBoolean(), any());
+        playback.stop();
     }
 }

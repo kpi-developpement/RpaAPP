@@ -26,7 +26,7 @@ interface StepEditorProps {
 // Built-in action catalogue — hoisted to module scope (built ONCE, not every
 // render of every row like before).
 // ─────────────────────────────────────────────────────────────────────────────
-const BUILTIN_GROUPS: OptionGroup[] = [
+export const BUILTIN_GROUPS: OptionGroup[] = [
   {
     groupLabel: "Window & Screen Controls (Priority)",
     options: [
@@ -124,6 +124,8 @@ const parseJson = <T extends object>(raw: string | undefined, fallback: T, plain
 interface StepRowProps {
   step: Step;
   index: number;
+  /** Hides what changes the list: move, duplicate, delete, insert. */
+  alone?: boolean;
   isLast: boolean;
   isDropdownOpen: boolean;
   optionGroups: OptionGroup[];
@@ -138,9 +140,36 @@ interface StepRowProps {
   onDropdownChange: (index: number, open: boolean) => void;
 }
 
+const nothing = () => {};
+
+/** One step on its own, with all its options but nothing that changes the list around it. */
+export function SingleStep({ step, index, optionGroups, onUpdateStep, onSniperMode }: Pick<StepRowProps, "step" | "index" | "optionGroups" | "onUpdateStep" | "onSniperMode">) {
+  const [isOpen, setIsOpen] = useState(false);
+  return (
+    <StepRow
+      alone
+      step={step}
+      index={index}
+      isLast
+      isDropdownOpen={isOpen}
+      optionGroups={optionGroups}
+      totalSteps={1}
+      onUpdateStep={onUpdateStep}
+      onSniperMode={onSniperMode}
+      onDropdownChange={(_, open) => setIsOpen(open)}
+      onAddAction={nothing}
+      onRemoveStep={nothing}
+      onDuplicateStep={nothing}
+      onMoveStepToPosition={nothing}
+      onMoveStep={nothing}
+    />
+  );
+}
+
 const StepRow = memo(function StepRow({
   step,
   index,
+  alone = false,
   isLast,
   isDropdownOpen,
   optionGroups,
@@ -224,7 +253,7 @@ const StepRow = memo(function StepRow({
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%" }}>
           {/* LEFT: TELEPORT BADGE & TYPE */}
           <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
-            {isTeleporting ? (
+            {alone ? null : isTeleporting ? (
               <div className="step-teleport-box">
                 <span>Move to</span>
                 <input
@@ -326,22 +355,26 @@ const StepRow = memo(function StepRow({
               <span>sec</span>
             </div>
 
-            <button onClick={() => onDuplicateStep(index)} className="step-tool-btn duplicate" title="Duplicate step directly below">
-              <CopyPlus size={13} /> <span>Duplicate</span>
-            </button>
+            {!alone && (
+              <>
+                <button onClick={() => onDuplicateStep(index)} className="step-tool-btn duplicate" title="Duplicate step directly below">
+                  <CopyPlus size={13} /> <span>Duplicate</span>
+                </button>
 
-            <div className="step-arrows-group">
-              <button onClick={() => onMoveStep(index, "up")} disabled={index === 0} title="Move Up">
-                <ChevronUp size={14} />
-              </button>
-              <button onClick={() => onMoveStep(index, "down")} disabled={isLast} title="Move Down">
-                <ChevronDown size={14} />
-              </button>
-            </div>
+                <div className="step-arrows-group">
+                  <button onClick={() => onMoveStep(index, "up")} disabled={index === 0} title="Move Up">
+                    <ChevronUp size={14} />
+                  </button>
+                  <button onClick={() => onMoveStep(index, "down")} disabled={isLast} title="Move Down">
+                    <ChevronDown size={14} />
+                  </button>
+                </div>
 
-            <button onClick={() => onRemoveStep(index)} className="step-tool-btn delete" title="Delete Step">
-              <Trash2 size={14} />
-            </button>
+                <button onClick={() => onRemoveStep(index)} className="step-tool-btn delete" title="Delete Step">
+                  <Trash2 size={14} />
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -469,13 +502,15 @@ const StepRow = memo(function StepRow({
       </div>
 
       {/* HOVER INSERTION DIVIDER */}
-      <div className="step-insert-divider">
-        <div className="step-insert-Namespace">
-          <button onClick={() => onAddAction("CLICK", index + 1)}>+ Insert Click Here</button>
-          <span>•</span>
-          <button onClick={() => onAddAction("ACTION", index + 1)}>+ Insert Action Here</button>
+      {!alone && (
+        <div className="step-insert-divider">
+          <div className="step-insert-Namespace">
+            <button onClick={() => onAddAction("CLICK", index + 1)}>+ Insert Click Here</button>
+            <span>•</span>
+            <button onClick={() => onAddAction("ACTION", index + 1)}>+ Insert Action Here</button>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 });
