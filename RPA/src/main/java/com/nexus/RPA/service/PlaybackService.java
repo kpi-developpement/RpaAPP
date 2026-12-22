@@ -5,7 +5,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nexus.RPA.dto.RpaDtos.PlayTriggerResponseDto;
 import com.nexus.RPA.dto.RpaDtos.PlaybackStatusDto;
 import com.nexus.RPA.dto.RpaDtos.QueueItemDto;
+import com.nexus.RPA.dto.RpaDtos.ReviewDto;
+import com.nexus.RPA.dto.RpaDtos.ReviewStepDto;
 import com.nexus.RPA.dto.RpaDtos.StepDto;
+import com.nexus.RPA.dto.RpaDtos.StepFixDto;
 import com.nexus.RPA.dto.RpaDtos.TemplateDto;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
@@ -71,6 +74,23 @@ public class PlaybackService {
     /** Pictures taken by a learning run, by step row. An empty one marks a place that does not always look the same. */
     private Map<Long, String> learned;
 
+    // PAUSED RUN: what is shown to the user, who can correct a step and choose where to go on
+    enum Verdict { FOUND, MOVED, NOT_SEEN, LEARNED, SAME, CHANGED, NO_PICTURE, DONE, DISPLAYED, NOT_DISPLAYED, FAILED, CORRECTED }
+
+    private volatile List<StepDto> runSteps = List.of();
+    private volatile int cursor = 0;
+    /** The run may hold between two steps, not in the middle of one. */
+    private boolean betweenSteps = false;
+    /** True once the run really holds, with a review ready to be read. */
+    private volatile boolean parked = false;
+    private volatile ReviewStepDto lastDone;
+    private volatile ReviewStepDto upcoming;
+    private volatile int jumpTo = -1;
+    private volatile int resumeWaitSeconds = 0;
+    private Verdict stepVerdict;
+    private String stepView;
+    private boolean stepFailed = false;
+
     // Each Stop starts a new generation: a run from an older one can never come back to life
     // when the user launches again while its last action is still finishing.
     private final AtomicLong generation = new AtomicLong();
@@ -106,6 +126,7 @@ public class PlaybackService {
         if (mine != null && mine == generation.get()) {
             this.isPlaying.set(false);
             this.isPaused = false;
+            this.parked = false;
             resetStatus();
         }
         runGeneration.remove();
@@ -117,13 +138,124 @@ public class PlaybackService {
     }
 
     public void pause() { if (isPlaying.get()) this.isPaused = true; }
-    public void resume() { if (isPlaying.get()) this.isPaused = false; }
+
+    public void togglePause() {
+        if (isPaused) resume(null, 0);
+        else pause();
+    }
+
+    /** @param from place in the run to go on from (1 = first step), or null for where it was paused */
+    public synchronized void resume(Integer from, int waitSeconds) {
+        if (!isPlaying.get() || !isPaused) return;
+        if (from != null) {
+            if (!parked) throw new IllegalStateException("The robot is still finishing a step");
+            if (from < 1 || from > runSteps.size() + 1) throw new IllegalStateException("There is no step " + from);
+            this.jumpTo = from - 1;
+        }
+        this.resumeWaitSeconds = Math.max(0, Math.min(60, waitSeconds));
+        this.parked = false;
+        this.isPaused = false;
+    }
+
+    public synchronized ReviewDto getReview() {
+        ReviewDto review = new ReviewDto();
+        review.setReady(isPaused && parked);
+        review.setLearning(learned != null);
+        if (review.isReady()) {
+            review.setDone(lastDone);
+            review.setNext(upcoming);
+        }
+        return review;
+    }
+
+    /**
+     * Corrects a step while the run holds. A macro's step is corrected everywhere it is still to run.
+     *
+     * @return false when it only counts for this run, because the workflow was edited meanwhile
+     */
+    public synchronized boolean fixStep(int position, StepFixDto fix) {
+        if (!isPaused || !parked) throw new IllegalStateException("The run is not paused");
+        if (position < 1 || position > runSteps.size()) throw new IllegalStateException("There is no step " + position);
+        StepDto target = runSteps.get(position - 1);
+        Long id = target.getId();
+        for (StepDto step : runSteps) {
+            if (step != target && (id == null || !id.equals(step.getId()))) continue;
+            if (fix.getXCoordinate() != null && fix.getYCoordinate() != null) {
+                step.setXCoordinate(fix.getXCoordinate());
+                step.setYCoordinate(fix.getYCoordinate());
+                step.setImage(fix.getImage());
+            }
+            if (fix.getParameter() != null) step.setParameter(fix.getParameter());
+        }
+        // The old picture shows the wrong place: take it again on the next click there
+        if (learned != null && id != null && fix.getXCoordinate() != null) learned.remove(id);
+        for (ReviewStepDto shown : new ReviewStepDto[]{lastDone, upcoming}) {
+            if (shown == null || shown.getPosition() != position) continue;
+            shown.setXCoordinate(target.getXCoordinate());
+            shown.setYCoordinate(target.getYCoordinate());
+            shown.setHasImage(target.getImage() != null);
+            shown.setDescription(formatStepDescription(target));
+            shown.setVerdict(Verdict.CORRECTED.name());
+            if (fix.getXCoordinate() != null) shown.setView(fix.getImage()); // the earlier view shows the wrong place
+        }
+        return templateService.updateStep(target);
+    }
+
+    private ReviewStepDto describe(int index, Verdict verdict, String view) {
+        StepDto step = runSteps.get(index);
+        ReviewStepDto r = new ReviewStepDto();
+        r.setPosition(index + 1);
+        r.setTemplateName(step.getTemplateName());
+        r.setStepNumber(step.getOrderIndex() != null ? step.getOrderIndex() + 1 : index + 1);
+        r.setType(step.getType());
+        r.setActionName(step.getActionName());
+        r.setDescription(formatStepDescription(step));
+        r.setXCoordinate(step.getXCoordinate());
+        r.setYCoordinate(step.getYCoordinate());
+        r.setHasImage(step.getImage() != null);
+        r.setVerdict(verdict.name());
+        r.setView(view);
+        return r;
+    }
+
+    /** Looks at the screen once when the run starts to hold, before the user brings another window to the front. */
+    private void park() {
+        ReviewStepDto next = null;
+        if (cursor < runSteps.size()) {
+            StepDto step = runSteps.get(cursor);
+            boolean looks = step.getXCoordinate() != null && step.getYCoordinate() != null
+                    && ("CLICK".equalsIgnoreCase(step.getType()) || step.getImage() != null);
+            Verdict verdict = Verdict.NO_PICTURE;
+            if (stepFailed) verdict = Verdict.FAILED;
+            else if (looks && step.getImage() != null) {
+                verdict = eye.isDisplayed(step.getImage(), step.getXCoordinate(), step.getYCoordinate()) ? Verdict.DISPLAYED : Verdict.NOT_DISPLAYED;
+            }
+            next = describe(cursor, verdict, looks ? eye.view(step.getXCoordinate(), step.getYCoordinate()) : null);
+        }
+        synchronized (this) {
+            this.upcoming = next;
+            if (isPaused) this.parked = true;
+        }
+    }
+
+    /** Waits between two steps: here a pause shows the review. @return false when the run was stopped */
+    private boolean holdableSleep(long milliseconds) {
+        betweenSteps = true;
+        try {
+            return smartSleep(milliseconds);
+        } finally {
+            betweenSteps = false;
+        }
+    }
 
     public void stop() {
         this.generation.incrementAndGet();
         this.jobQueue.clear();
         this.isPlaying.set(false);
         this.isPaused = false;
+        this.parked = false;
+        this.lastDone = null;
+        this.upcoming = null;
         resetStatus();
         System.out.println("[🛑] Playback and Queue forcibly STOPPED.");
     }
@@ -420,6 +552,7 @@ public class PlaybackService {
         copy.setDelay(src.getDelay());
         copy.setImage(src.getImage());
         copy.setId(src.getId());
+        copy.setTemplateName(src.getTemplateName());
         return copy;
     }
 
@@ -434,10 +567,27 @@ public class PlaybackService {
 
     /** @return true when every step ran */
     private boolean executeSteps(List<StepDto> steps, String currentFilePath) {
-        for (int i = 0; i < steps.size(); i++) {
+        this.runSteps = steps;
+        this.lastDone = null;
+        this.jumpTo = -1;
+        int i = 0;
+        boolean waited = false; // the user chose to go on from here: do not wait the step's own delay again
+        while (true) {
             if (!isRunActive()) {
                 System.out.println("[!] Execution aborted.");
                 return false;
+            }
+            if (jumpTo >= 0) {
+                i = jumpTo;
+                jumpTo = -1;
+                waited = true;
+            }
+            this.cursor = i;
+            if (i >= steps.size()) {
+                // Paused on the very last step: it can still be redone
+                if (!holdableSleep(0)) return false;
+                if (jumpTo >= 0) continue;
+                return true;
             }
 
             StepDto step = steps.get(i);
@@ -445,7 +595,9 @@ public class PlaybackService {
             this.currentStepDescription = formatStepDescription(step);
             this.currentRemainingSeconds = calculateTotalDuration(steps.subList(i, steps.size()));
 
-            if (!smartSleep((long) (step.getDelay() * 1000))) return false;
+            if (!holdableSleep(waited ? 0 : (long) (step.getDelay() * 1000))) return false;
+            waited = false;
+            if (jumpTo >= 0) continue;
 
             if ("BROWSE_AND_INJECT_FILES".equals(step.getActionName()) && "ACTION".equalsIgnoreCase(step.getType())) {
                 handleBrowseAndInject(steps, i);
@@ -453,16 +605,33 @@ public class PlaybackService {
             }
 
             try {
+                this.stepVerdict = Verdict.DONE;
+                this.stepView = null;
                 executeStep(step, currentFilePath, i + 1);
             } catch (Exception e) {
+                String problem = "Step " + (i + 1) + " (" + formatStepDescription(step) + ") failed, run ";
+                if (learned != null) {
+                    // Someone is watching: let them correct the step instead of losing the whole run
+                    reportProblem(problem + "paused so you can correct it: " + e.getMessage());
+                    this.stepFailed = true;
+                    this.isPaused = true;
+                    boolean goOn = holdableSleep(0);
+                    this.stepFailed = false;
+                    if (!goOn) return false;
+                    this.lastError = "";
+                    waited = true;
+                    continue;
+                }
                 // Going on after a step that crashed would click in the wrong place
                 String shot = eye.saveFailure();
-                reportProblem("Step " + (i + 1) + " (" + formatStepDescription(step) + ") failed, run stopped: " + e.getMessage()
+                reportProblem(problem + "stopped: " + e.getMessage()
                         + (shot != null ? ". Screen saved on the robot PC: " + shot : ""));
                 return false;
             }
+            if (jumpTo >= 0 || !isRunActive()) continue; // left the step while it was waiting for the screen
+            this.lastDone = describe(i, stepVerdict, stepView);
+            i++;
         }
-        return isRunActive();
     }
 
     private void executeStep(StepDto step, String currentFilePath, int stepNumber) {
@@ -471,7 +640,8 @@ public class PlaybackService {
                 throw new IllegalStateException("no X/Y position");
             }
             Point target = locate(step);
-            if (target == null) return; // stopped while waiting
+            if (target == null) return; // stopped, or sent to another step, while waiting
+            this.stepView = eye.view(target.x, target.y);
             int x = target.x, y = target.y;
             if ("RIGHT_CLICK".equals(step.getActionName())) robotExecutor.rightClick(x, y);
             else if ("DOUBLE_CLICK".equals(step.getActionName())) robotExecutor.doubleClick(x, y);
@@ -560,23 +730,39 @@ public class PlaybackService {
     /**
      * Where to click. With a picture: waits until it is on the screen and follows it if it moved.
      *
-     * @return null when the run was stopped meanwhile
+     * @return null when the run was stopped, or sent to another step, meanwhile
      */
     private Point locate(StepDto step) {
-        int x = step.getXCoordinate() != null ? step.getXCoordinate() : 0;
-        int y = step.getYCoordinate() != null ? step.getYCoordinate() : 0;
-        if (step.getImage() == null || step.getImage().isEmpty()) {
-            learn(step, x, y);
-            return new Point(x, y);
-        }
+        while (true) {
+            // Read again after a pause: the user may have corrected the step
+            int x = step.getXCoordinate() != null ? step.getXCoordinate() : 0;
+            int y = step.getYCoordinate() != null ? step.getYCoordinate() : 0;
+            if (step.getImage() == null || step.getImage().isEmpty()) {
+                learn(step, x, y);
+                return new Point(x, y);
+            }
 
-        JsonNode options = readOptions(step.getParameter());
-        double seconds = options.path("wait").asDouble(60);
-        this.currentStepDescription = "Waiting to see: " + formatStepDescription(step);
-        Point found = eye.waitFor(step.getImage(), x, y, seconds, this::isRunActive);
-        if (found != null || !isRunActive()) return found;
-        if ("continue".equals(options.path("missing").asText())) return new Point(x, y);
-        throw new IllegalStateException("what it waits for was not displayed after " + Math.round(seconds) + "s");
+            JsonNode options = readOptions(step.getParameter());
+            double seconds = options.path("wait").asDouble(60);
+            this.currentStepDescription = "Waiting to see: " + formatStepDescription(step);
+            AtomicBoolean interrupted = new AtomicBoolean(false);
+            Point found = eye.waitFor(step.getImage(), x, y, seconds, () -> {
+                if (isPaused) interrupted.set(true);
+                return isRunActive() && !isPaused;
+            });
+            if (!isRunActive()) return null;
+            if (isPaused || interrupted.get()) {
+                if (!holdableSleep(0) || jumpTo >= 0) return null;
+                continue;
+            }
+            if (found != null) {
+                this.stepVerdict = Math.hypot(found.x - x, found.y - y) <= 8 ? Verdict.FOUND : Verdict.MOVED;
+                return found;
+            }
+            this.stepVerdict = Verdict.NOT_SEEN;
+            if ("continue".equals(options.path("missing").asText())) return new Point(x, y);
+            throw new IllegalStateException("what it waits for was not displayed after " + Math.round(seconds) + "s");
+        }
     }
 
     private JsonNode readOptions(String parameter) {
@@ -590,13 +776,17 @@ public class PlaybackService {
 
     /** A macro runs several times in a pipeline: keep its picture only if the place looks the same every time. */
     private void learn(StepDto step, int x, int y) {
+        this.stepVerdict = Verdict.NO_PICTURE;
         if (learned == null || step.getId() == null) return;
         String known = learned.get(step.getId());
         if (known == null) {
             String image = eye.rememberUnderMouse(x, y);
             learned.put(step.getId(), image != null ? image : "");
-        } else if (!known.isEmpty() && !eye.looksLike(known, x, y)) {
-            learned.put(step.getId(), "");
+            if (image != null) this.stepVerdict = Verdict.LEARNED;
+        } else if (!known.isEmpty()) {
+            boolean same = eye.looksLike(known, x, y);
+            if (!same) learned.put(step.getId(), "");
+            this.stepVerdict = same ? Verdict.SAME : Verdict.CHANGED;
         }
     }
 
@@ -696,7 +886,7 @@ public class PlaybackService {
                     ? parameter
                     : "start chrome --user-data-dir=\"%TEMP%\\nexus_fresh_profile\" --ignore-certificate-errors --incognito --no-first-run --no-default-browser-check --disable-features=ProfilePickerOnStartup --start-maximized \"https://mig-dashboard.kyntus.fr/\"";
             Runtime.getRuntime().exec(new String[]{"cmd", "/c", cmd});
-            smartSleep(3500);
+            Thread.sleep(3500); // still the same step: a pause holds after it
         } catch (Exception e) {
             System.err.println("Failed to execute OS command: " + e.getMessage());
         }
@@ -723,7 +913,18 @@ public class PlaybackService {
     /** Waits without drifting, reacts to Stop and Pause within 100ms. */
     private boolean smartSleep(long milliseconds) {
         long remaining = milliseconds;
+        boolean wasPaused = false;
         while (isRunActive()) {
+            if (isPaused) {
+                wasPaused = true;
+                if (betweenSteps && !parked) park();
+            } else if (wasPaused) {
+                wasPaused = false;
+                if (jumpTo >= 0) remaining = 0;
+                if (resumeWaitSeconds > 0) this.currentStepDescription = "Starting again, bring the app to the front...";
+                remaining += resumeWaitSeconds * 1000L;
+                resumeWaitSeconds = 0;
+            }
             if (remaining <= 0 && !isPaused) return true;
             long slice = isPaused ? 100 : Math.min(100, remaining);
             long startedAt = System.nanoTime();

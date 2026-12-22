@@ -1,5 +1,5 @@
 import axios from "axios";
-import { Template, PlaybackStatus, PlayTriggerResponse } from "../types";
+import { Template, PlaybackStatus, PlayTriggerResponse, Review, StepFix } from "../types";
 import { isExactTiming } from "./runSettings";
 
 // 1. MASTER SERVER API (Pour Auth, Users, Templates)
@@ -199,8 +199,21 @@ export const webApi = {
     await axios.post(`${getRobotBaseUrl()}/api/v1/rpa/play/pause`, {}, { headers: getHeaders() });
   },
 
-  resumePlayback: async (): Promise<void> => {
-    await axios.post(`${getRobotBaseUrl()}/api/v1/rpa/play/resume`, {}, { headers: getHeaders() });
+  /** Leaves 5s to bring the app back to the front. Without a position, goes on from where it was paused. */
+  resumePlayback: async (from?: number): Promise<void> => {
+    await axios.post(`${getRobotBaseUrl()}/api/v1/rpa/play/resume`, {}, { headers: getHeaders(), params: { from, wait: 5 } });
+  },
+
+  /** The steps around the point where the run is paused. */
+  getReview: async (): Promise<Review> => {
+    const res = await axios.get(`${getRobotBaseUrl()}/api/v1/rpa/play/review`, { headers: getHeaders(), timeout: 5000 });
+    return res.data;
+  },
+
+  /** @returns false when only this run was corrected, because the workflow was edited meanwhile */
+  fixStep: async (position: number, fix: StepFix): Promise<boolean> => {
+    const res = await axios.put(`${getRobotBaseUrl()}/api/v1/rpa/play/review/${position}`, fix, { headers: getHeaders() });
+    return res.data.saved;
   },
 
   stopPlayback: async (): Promise<void> => {

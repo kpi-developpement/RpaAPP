@@ -26,6 +26,7 @@ import java.util.function.BooleanSupplier;
 public class ScreenEye {
 
     static final int WIDTH = 160, HEIGHT = 64;
+    private static final int VIEW_WIDTH = 480, VIEW_HEIGHT = 240;
     private static final int KEPT_FAILURES = 10;
 
     private Robot robot;
@@ -63,6 +64,28 @@ public class ScreenEye {
             System.err.println("[-] Could not capture the click area: " + e.getMessage());
             return null;
         }
+    }
+
+    /** A wider look around a point, for a person to check. Never stored. */
+    public String view(int x, int y) {
+        if (robot == null) return null;
+        try {
+            Rectangle area = new Rectangle(x - VIEW_WIDTH / 2, y - VIEW_HEIGHT / 2, VIEW_WIDTH, VIEW_HEIGHT).intersection(allScreens());
+            if (area.isEmpty()) return null;
+            ByteArrayOutputStream jpg = new ByteArrayOutputStream();
+            ImageIO.write(robot.createScreenCapture(area), "jpg", jpg);
+            return (x - area.x) + "," + (y - area.y) + "," + Base64.getEncoder().encodeToString(jpg.toByteArray());
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Is the picture anywhere on the screen now? */
+    public boolean isDisplayed(String image, int x, int y) {
+        if (robot == null) return false;
+        Picture p = Picture.parse(image);
+        Rectangle screen = allScreens();
+        return ImageMatcher.find(Grey.of(robot.createScreenCapture(screen)), p.pixels, x - p.dx - screen.x, y - p.dy - screen.y) != null;
     }
 
     /** Same, with the mouse already over the target as it will be during a run. */

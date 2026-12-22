@@ -9,6 +9,7 @@ import InteractiveBackground from "@/components/animations/InteractiveBackground
 import SymbioteButton from "@/components/ui/SymbioteButton";
 import TimingToggle from "@/components/ui/TimingToggle";
 import WorkflowEditor from "@/components/web/WorkflowEditor";
+import RunReview from "@/components/web/RunReview";
 import WorkflowCard from "@/components/web/WorkflowCard";
 import CyberHUDTelemetry from "@/components/ui/CyberHUDTelemetry";
 import Odometer from "@/components/ui/Odometer";
@@ -199,7 +200,7 @@ export default function OrchestratorDashboard() {
   const handleLearn = useCallback((name: string) => {
     const message =
       `Run "${name}" for real, and remember what the screen shows at every click?\n\n` +
-      "Watch it to the end. If a click lands in the wrong place, press Stop: nothing is remembered.";
+      "Watch it to the end. If a click lands in the wrong place, press Pause (F9 on the robot PC) to correct it and go on. Stop remembers nothing.";
     if (window.confirm(message)) launchRef.current(name, true);
   }, []);
 
@@ -562,6 +563,8 @@ export default function OrchestratorDashboard() {
             />
           )}
         </AnimatePresence>
+
+        {isAdmin && playbackStatus?.playing && playbackStatus.paused && <RunReview onSaved={loadData} />}
 
         {/* NAVIGATION & FILTER TOOLBAR */}
         <div className="web-toolbar">

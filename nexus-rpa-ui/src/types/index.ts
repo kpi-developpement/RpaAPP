@@ -38,6 +38,40 @@ export interface PlayTriggerResponse {
   estimatedWaitSeconds: number;
 }
 
+export type StepVerdict =
+  | "FOUND" | "MOVED" | "NOT_SEEN" | "LEARNED" | "SAME" | "CHANGED" | "NO_PICTURE"
+  | "DONE" | "DISPLAYED" | "NOT_DISPLAYED" | "FAILED" | "CORRECTED";
+
+/** One step of a paused run. */
+export interface ReviewStep {
+  position: number;
+  templateName: string | null;
+  stepNumber: number;
+  type: string;
+  actionName: string | null;
+  description: string;
+  xCoordinate: number | null;
+  yCoordinate: number | null;
+  hasImage: boolean;
+  verdict: StepVerdict;
+  /** "dx,dy,base64 jpeg": the screen around the click, which is at (dx, dy). */
+  view: string | null;
+}
+
+export interface Review {
+  ready: boolean;
+  learning: boolean;
+  done: ReviewStep | null;
+  next: ReviewStep | null;
+}
+
+export interface StepFix {
+  xCoordinate?: number;
+  yCoordinate?: number;
+  image?: string;
+  parameter?: string;
+}
+
 export interface PlaybackStatus {
   playing: boolean;
   paused: boolean;

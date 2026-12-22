@@ -38,8 +38,11 @@ public class RecordingService implements NativeMouseInputListener, NativeKeyList
 
     public record ClickTarget(int x, int y, String image) {}
 
-    public RecordingService(ScreenEye eye) {
+    private final PlaybackService playback;
+
+    public RecordingService(ScreenEye eye, PlaybackService playback) {
         this.eye = eye;
+        this.playback = playback;
     }
 
     @PostConstruct
@@ -202,6 +205,8 @@ public class RecordingService implements NativeMouseInputListener, NativeKeyList
 
     @Override
     public void nativeKeyPressed(NativeKeyEvent e) {
+        // Pauses without leaving the app the robot works in. The robot itself never presses F9
+        if (e.getKeyCode() == NativeKeyEvent.VC_F9 && !isRecording) playback.togglePause();
         if (!isRecording || isSingleClickCapture) return;
 
         if (e.getKeyCode() == NativeKeyEvent.VC_CONTROL) ctrlPressed = true;

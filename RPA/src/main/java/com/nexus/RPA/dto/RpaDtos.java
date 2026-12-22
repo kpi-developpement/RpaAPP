@@ -32,6 +32,10 @@ public class RpaDtos {
         /** Row this step was read from: lets a learning run save its pictures. Never read from a request. */
         @JsonIgnore
         private Long id;
+
+        /** Workflow or macro this step belongs to. */
+        @JsonIgnore
+        private String templateName;
     }
 
     @Data
@@ -64,6 +68,53 @@ public class RpaDtos {
         private String message;
         private int queuePosition;
         private double estimatedWaitSeconds;
+    }
+
+    /** What the user sees of a paused run: the step just done and the one about to run. */
+    @Data
+    public static class ReviewDto {
+        /** False while the robot is still finishing a step. */
+        private boolean ready;
+        private boolean learning;
+        private ReviewStepDto done;
+        private ReviewStepDto next;
+    }
+
+    @Data
+    public static class ReviewStepDto {
+        /** Place in the run, from 1. */
+        private int position;
+        private String templateName;
+        /** Place in its own workflow or macro, from 1. */
+        private int stepNumber;
+        private String type;
+        private String actionName;
+        private String description;
+
+        @JsonProperty("xCoordinate")
+        private Integer xCoordinate;
+
+        @JsonProperty("yCoordinate")
+        private Integer yCoordinate;
+
+        private boolean hasImage;
+        /** See PlaybackService.Verdict. */
+        private String verdict;
+        /** The screen around the click: "dx,dy,base64 jpeg". */
+        private String view;
+    }
+
+    /** Null fields are left as they are. The picture always goes with the position. */
+    @Data
+    public static class StepFixDto {
+        @JsonProperty("xCoordinate")
+        private Integer xCoordinate;
+
+        @JsonProperty("yCoordinate")
+        private Integer yCoordinate;
+
+        private String image;
+        private String parameter;
     }
 
     @Data

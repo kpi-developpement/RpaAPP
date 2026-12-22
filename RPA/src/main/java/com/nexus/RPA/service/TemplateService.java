@@ -142,6 +142,19 @@ public class TemplateService {
         return steps.size();
     }
 
+    /** Saves one step corrected during a run, except its delay: the run works with adjusted ones. @return false when the workflow was edited meanwhile */
+    @Transactional
+    public boolean updateStep(StepDto dto) {
+        if (dto.getId() == null) return false;
+        return stepRepository.findById(dto.getId()).map(step -> {
+            step.setXCoordinate(dto.getXCoordinate());
+            step.setYCoordinate(dto.getYCoordinate());
+            step.setParameter(dto.getParameter());
+            step.setImage(dto.getImage());
+            return true;
+        }).orElse(false);
+    }
+
     private TemplateDto convertToDto(TemplateEntity entity) {
         TemplateDto dto = new TemplateDto();
         dto.setId(entity.getId());
@@ -158,6 +171,7 @@ public class TemplateService {
             sDto.setParameter(step.getParameter());
             sDto.setImage(step.getImage());
             sDto.setId(step.getId());
+            sDto.setTemplateName(entity.getName());
             return sDto;
         }).collect(Collectors.toList()));
         return dto;

@@ -2,7 +2,9 @@ package com.nexus.RPA.controller;
 
 import com.nexus.RPA.dto.RpaDtos.PlayTriggerResponseDto;
 import com.nexus.RPA.dto.RpaDtos.PlaybackStatusDto;
+import com.nexus.RPA.dto.RpaDtos.ReviewDto;
 import com.nexus.RPA.dto.RpaDtos.StepDto;
+import com.nexus.RPA.dto.RpaDtos.StepFixDto;
 import com.nexus.RPA.dto.RpaDtos.TemplateDto;
 import com.nexus.RPA.service.PlaybackService;
 import com.nexus.RPA.service.RecordingService;
@@ -123,9 +125,41 @@ public class RpaController {
         return ResponseEntity.ok("Paused");
     }
 
+    /** Pictures of the screen and changes to the workflow: only for a signed-in admin. */
+    private void requireAdmin(Principal principal) {
+        if (principal == null || !"admin".equalsIgnoreCase(principal.getName())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the administrator can check a paused run");
+        }
+    }
+
+    @GetMapping("/play/review")
+    public ResponseEntity<ReviewDto> getReview(Principal principal) {
+        requireAdmin(principal);
+        return ResponseEntity.ok(playbackService.getReview());
+    }
+
+    /** Corrects a step of the paused run, in the run and in the saved workflow. */
+    @PutMapping("/play/review/{position}")
+    public ResponseEntity<Map<String, Boolean>> fixStep(@PathVariable int position, @RequestBody StepFixDto fix, Principal principal) {
+        requireAdmin(principal);
+        try {
+            return ResponseEntity.ok(Map.of("saved", playbackService.fixStep(position, fix)));
+        } catch (IllegalStateException e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, e.getMessage());
+        }
+    }
+
+    /**
+     * @param from place in the run to go on from, to redo or skip a step; by default where it was paused
+     * @param wait seconds to bring the app back to the front
+     */
     @PostMapping("/play/resume")
-    public ResponseEntity<String> resumePlayback() {
-        playbackService.resume();
+    public ResponseEntity<String> resumePlayback(@RequestParam(required = false) Integer from, @RequestParam(defaultValue = "0") int wait) {
+        try {
+            playbackService.resume(from, wait);
+        } catch (IllegalStateException e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, e.getMessage());
+        }
         return ResponseEntity.ok("Resumed");
     }
 

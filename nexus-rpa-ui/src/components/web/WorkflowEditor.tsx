@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Pencil, Save, Target, X } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { Pencil, Save, X } from "lucide-react";
 import StepEditor from "@/components/features/StepEditor";
 import SymbioteButton from "@/components/ui/SymbioteButton";
 import IndicatorBoard from "@/components/web/IndicatorBoard";
 import { findIndicators } from "@/services/indicators";
+import { useScreenPick } from "@/hooks/useScreenPick";
 import { useStepList } from "@/hooks/useStepList";
 import { webApi } from "@/services/webApi";
 import { Template } from "@/types";
@@ -19,8 +20,6 @@ interface WorkflowEditorProps {
   onClose: () => void;
   onSaved: (message: string) => void;
 }
-
-const SWITCH_SECONDS = 5; // time to bring the target window to the front
 
 /** Full-screen step editor of the web dashboard. */
 export default function WorkflowEditor({ template, templates, operators, robotOnline, onClose, onSaved }: WorkflowEditorProps) {
@@ -42,44 +41,26 @@ export default function WorkflowEditor({ template, templates, operators, robotOn
   const isDirty = isCopy || JSON.stringify(steps) !== JSON.stringify(template.steps || []);
 
   // ───────────── picking a position on the robot PC ─────────────
-  const [pick, setPick] = useState<{ index: number; countdown: number } | null>(null);
-  const pickAbort = useRef<AbortController | null>(null);
-  const cancelPick = useCallback(() => {
-    pickAbort.current?.abort();
-    pickAbort.current = null;
-    setPick(null);
-  }, []);
-  useEffect(() => () => pickAbort.current?.abort(), []);
-
-  const startPick = useCallback(
+  const { isPicking, startPick, cancelPick, pickOverlay } = useScreenPick();
+  const pickFor = useCallback(
     async (index: number) => {
       if (!robotOnline) {
         setError("The robot is offline: start it on the target PC to pick a position, or type X and Y.");
         return;
       }
       setError("");
-      const abort = new AbortController();
-      pickAbort.current = abort;
-      for (let s = SWITCH_SECONDS; s > 0; s--) {
-        setPick({ index, countdown: s });
-        await new Promise((r) => setTimeout(r, 1000));
-        if (abort.signal.aborted) return;
-      }
-      setPick({ index, countdown: 0 });
       try {
-        const { x, y, image } = await webApi.captureClick(abort.signal);
-        if (abort.signal.aborted) return;
-        updateStep(index, "xCoordinate", x);
-        updateStep(index, "yCoordinate", y);
-        updateStep(index, "image", image ?? undefined);
-        if (!image) setError("Position saved without a picture: the screen is plain there, so the robot will click X/Y without looking.");
+        const place = await startPick(`step #${index + 1}`);
+        if (!place) return;
+        updateStep(index, "xCoordinate", place.x);
+        updateStep(index, "yCoordinate", place.y);
+        updateStep(index, "image", place.image);
+        if (!place.image) setError("Position saved without a picture: the screen is plain there, so the robot will click X/Y without looking.");
       } catch {
-        if (abort.signal.aborted) return;
         setError("No click was received from the robot PC. Try again, or type X and Y.");
       }
-      setPick(null);
     },
-    [robotOnline, updateStep]
+    [robotOnline, startPick, updateStep]
   );
 
   // ───────────── leaving ─────────────
@@ -92,13 +73,13 @@ export default function WorkflowEditor({ template, templates, operators, robotOn
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (pick) cancelPick();
+      if (isPicking) cancelPick();
       // an open list or "move to" box takes this Escape for itself
       else if (!document.querySelector(".web-editor .nx-select.is-open, .web-editor .step-teleport-box")) requestClose();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [pick, cancelPick, requestClose]);
+  }, [isPicking, cancelPick, requestClose]);
 
   useEffect(() => {
     if (!isDirty) return;
@@ -188,30 +169,13 @@ export default function WorkflowEditor({ template, templates, operators, robotOn
 
       <div className="web-editor-scroll">
         {showIndicators ? (
-          <IndicatorBoard steps={steps} setSteps={setSteps} onUpdateStep={updateStep} onPick={startPick} />
+          <IndicatorBoard steps={steps} setSteps={setSteps} onUpdateStep={updateStep} onPick={pickFor} />
         ) : (
-          <StepEditor steps={steps} templates={templates} onSniperMode={startPick} {...editorProps} />
+          <StepEditor steps={steps} templates={templates} onSniperMode={pickFor} {...editorProps} />
         )}
       </div>
 
-      {pick && (
-        <div className="web-modal-backdrop">
-          <div className="web-modal-shell web-editor-pick" role="status">
-            <Target size={34} color="#2563eb" aria-hidden="true" />
-            <strong>
-              {pick.countdown > 0 ? `Show the target window (${pick.countdown})` : "Now click the target on the robot PC"}
-            </strong>
-            <p>
-              {pick.countdown > 0
-                ? "On the robot PC, bring your app to the front (Alt + Tab). The first click after the countdown is saved."
-                : `Its position goes into step #${pick.index + 1}.`}
-            </p>
-            <SymbioteButton variant="outline" onClick={cancelPick}>
-              CANCEL
-            </SymbioteButton>
-          </div>
-        </div>
-      )}
+      {pickOverlay}
     </div>
   );
 }

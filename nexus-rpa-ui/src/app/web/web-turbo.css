@@ -648,3 +648,27 @@ body:has(.web-root) {
 .web-run-report strong { display: block; color: #0f172a; }
 .web-run-report.is-error strong { color: #b91c1c; }
 .web-run-report button { border: none; background: none; font: inherit; font-size: 0.8rem; font-weight: 700; color: #2563eb; cursor: pointer; }
+
+/* ───────────── Paused run: check and correct steps ───────────── */
+.run-review { margin: 20px 0; padding: 20px 22px; background: #ffffff; border: 1px solid #93c5fd; border-radius: 16px; }
+.run-review h3 { margin: 0; font-size: 1.1rem; font-weight: 800; color: #0f172a; }
+.run-review > header p { margin: 4px 0 0; font-size: 0.8rem; color: #64748b; }
+.run-review-message { margin: 12px 0 0; font-size: 0.86rem; font-weight: 600; color: #1d4ed8; }
+.run-review-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 16px; margin: 16px 0; }
+.run-review-step { min-width: 0; padding: 14px 16px; border: 1px solid #dbeafe; border-radius: 12px; }
+.run-review-step h4 { margin: 0 0 4px; font-size: 0.8rem; font-weight: 700; color: #2563eb; }
+.run-review-step h4 span { color: #64748b; }
+.run-review-step strong { font-size: 0.95rem; color: #0f172a; overflow-wrap: anywhere; }
+.run-review-origin { margin: 2px 0 0; font-size: 0.78rem; color: #64748b; }
+.run-review-view { position: relative; width: fit-content; max-width: 100%; margin-top: 12px; overflow: auto; border: 1px solid #cbd5e1; border-radius: 8px; }
+.run-review-view img { display: block; max-width: none; }
+.run-review-view span { position: absolute; width: 30px; height: 30px; margin: -15px 0 0 -15px; border: 3px solid #dc2626; border-radius: 50%; box-shadow: 0 0 0 2px #ffffff; }
+.run-review-verdict { display: flex; align-items: flex-start; gap: 7px; margin: 10px 0 0; font-size: 0.84rem; font-weight: 600; }
+.run-review-verdict svg { flex: none; margin-top: 2px; }
+.run-review-verdict.is-good { color: #047857; }
+.run-review-verdict.is-bad { color: #b91c1c; }
+.run-review-verdict.is-check { color: #92400e; }
+.run-review-fix { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+.run-review-text { flex: 1 1 220px; display: grid; gap: 5px; font-size: 0.78rem; font-weight: 700; color: #475569; }
+.run-review footer { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.run-review footer > span { font-size: 0.8rem; color: #64748b; }
