@@ -5,7 +5,7 @@ import { Template, PlaybackStatus, AuthResponse } from '../types';
 const PROXY_API_URL = '/api/proxy';
 
 // Hada l'IP dyal l'Master API (Par defaut)
-let currentTargetNode = process.env.NEXT_PUBLIC_API_URL || `http://10.10.10.25:${process.env.NEXT_PUBLIC_API_PORT || '9833'}`;
+let currentTargetNode = process.env.NEXT_PUBLIC_API_URL || 'http://10.10.10.25:9833';
 
 const webApiClient = axios.create({
   baseURL: PROXY_API_URL, // Axios dima kay-hder m3a l'serveur local dyalo

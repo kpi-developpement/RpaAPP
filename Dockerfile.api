@@ -11,8 +11,6 @@ RUN mvn clean package -DskipTests
 # Use Ubuntu-based JRE to avoid AWT/JNativeHook native library crashes
 FROM eclipse-temurin:21-jre-jammy
 WORKDIR /app
-# Port dyal l'master f Docker (kaybeddel server.port li f application.yml)
-ENV SERVER_PORT=2203
 COPY --from=builder /app/target/*.jar app.jar
-EXPOSE 2203
+EXPOSE 9833
 ENTRYPOINT ["java", "-jar", "app.jar"]

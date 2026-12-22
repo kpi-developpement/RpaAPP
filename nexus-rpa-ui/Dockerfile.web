@@ -10,18 +10,15 @@ RUN npm ci
 
 FROM base AS builder
 WORKDIR /app
-# Port dyal l'API li l'navigateur ghadi y3eyyet lih (kayt7et f l'build, machi f l'runtime)
-ARG NEXT_PUBLIC_API_PORT=2203
-ENV NEXT_PUBLIC_API_PORT=$NEXT_PUBLIC_API_PORT
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN npm run build
 
 FROM base AS runner
 WORKDIR /app
-ENV NODE_ENV=production
-ENV PORT=2873
-ENV HOSTNAME="0.0.0.0"
+ENV NODE_ENV production
+ENV PORT 3644
+ENV HOSTNAME "0.0.0.0"
 
 RUN addgroup --system --gid 1001 nodejs
 RUN adduser --system --uid 1001 nextjs
@@ -31,6 +28,6 @@ COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 
 USER nextjs
-EXPOSE 2873
+EXPOSE 3644
 
 CMD ["node", "server.js"]
