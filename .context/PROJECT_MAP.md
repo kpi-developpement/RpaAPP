@@ -1,5 +1,5 @@
 # Project: RpaAPP
-_llm_extractor v3.0 · 2026-12-22 10:10 · 19 files · ~6,138 tokens_
+_llm_extractor v3.0 · 2026-12-22 11:25 · 19 files · ~6,118 tokens_
 
 > **How to read:** comments and import/using/package lines are stripped; files marked `[sig]` show signatures only: `{ … }` / `...` = body omitted; `[omitted]` = exists in the project but left out (token budget); `***` = redacted secret.
 
@@ -560,8 +560,6 @@ export const rpaApi = {
 ```ts
 import axios from "axios";
 import { Template, PlaybackStatus, PlayTriggerResponse } from "../types";
-
-const MASTER_API_PORT = process.env.NEXT_PUBLIC_API_PORT || "9833";
 
 const getServerApiUrl = (): string => { … };
 
