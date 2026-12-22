@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   postgres:
     image: postgres:15-alpine
@@ -12,6 +10,11 @@ services:
       - "5454:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kyntus_user -d nexus_rpa_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
     restart: unless-stopped
 
   nexus-api:
@@ -20,23 +23,27 @@ services:
       dockerfile: Dockerfile.api
     container_name: nexus_master_api
     ports:
-      - "9833:9833"
+      - "2203:2203"
     environment:
+      - SERVER_PORT=2203
       - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/nexus_rpa_db
     restart: unless-stopped
     depends_on:
-      - postgres
+      postgres:
+        condition: service_healthy
 
   nexus-web:
     build:
       context: .
       dockerfile: Dockerfile.web
+      args:
+        NEXT_PUBLIC_API_PORT: "2203"
     container_name: nexus_web_dashboard
     ports:
-      - "3644:3644"
+      - "2873:2873"
     environment:
       - NODE_ENV=production
-      - PORT=3644
+      - PORT=2873
     restart: unless-stopped
     depends_on:
       - nexus-api

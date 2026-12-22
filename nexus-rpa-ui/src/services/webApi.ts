@@ -1,13 +1,16 @@
 import axios from "axios";
 import { Template, PlaybackStatus, PlayTriggerResponse } from "../types";
 
+// Port dyal l'master: 2203 f Docker (build arg), 9833 f dev local
+const MASTER_API_PORT = process.env.NEXT_PUBLIC_API_PORT || "9833";
+
 // 1. MASTER SERVER API (Pour Auth, Users, Templates)
 const getServerApiUrl = (): string => {
   if (typeof window !== "undefined") {
     const currentHost = window.location.hostname;
-    return `http://${currentHost}:9833`;
+    return `http://${currentHost}:${MASTER_API_PORT}`;
   }
-  return "http://10.10.10.25:9833";
+  return `http://10.10.10.25:${MASTER_API_PORT}`;
 };
 
 // 2. WORKER NODE API (Pour Playback, Recording)
