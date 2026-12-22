@@ -1,0 +1,5 @@
+# >>> AI_CONTEXT_MAP_IGNORE >>>
+.context/*.tmp.md
+*_context.md
+*.context.md
+# <<< AI_CONTEXT_MAP_IGNORE <<<
