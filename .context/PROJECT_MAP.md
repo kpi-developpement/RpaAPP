@@ -1,17 +1,17 @@
 # Project: RpaAPP
-_llm_extractor v3.0 · 2026-12-22 14:48 · 24 files · ~8,380 tokens_
+_llm_extractor v3.0 · 2026-12-22 15:33 · 20 files · ~7,875 tokens_
 
 > **How to read:** comments and import/using/package lines are stripped; files marked `[sig]` show signatures only: `{ … }` / `...` = body omitted; `[omitted]` = exists in the project but left out (token budget); `***` = redacted secret.
 
 ## Overview
 **Stack:** Next.js 16, React 19, Tailwind, TypeScript, Framer Motion, Axios
-**Files:** tsx 34, java 32, ts 10, css 7, json 4, yaml 3, rust 3, md 2, dockerfile 2, js 2, xml 1, properties 1, toml 1
+**Files:** tsx 36, java 32, ts 10, css 7, json 4, yaml 3, rust 3, md 2, dockerfile 2, js 2, xml 1, properties 1, toml 1
 **Manifests:**
 - `nexus-rpa-ui/package.json` — scripts: dev=`next dev -p 3644` | build=`next build` | build:desktop=`cross-env NEXUS_TARGET=desktop next build` | start=`next start -p 3644` | lint=`eslint` | tauri=`tauri` | desktop:dev=`tauri dev` | desktop:build=`tauri build` · deps: @tauri-apps/api@2.12.1, @tauri-apps/plugin-dialog@2.8.1, @tauri-apps/plugin-fs@2.6.0, axios@1.20.0, framer-motion@14.0.0, lucide-react@1.52.0, next@16.3.8, react@19.2.8, react-dom@19.2.8 · devDeps: @tailwindcss/postcss, @tauri-apps/cli, @types/node, @types/react, @types/react-dom, cross-env, eslint, eslint-config-next, tailwindcss, typescript
 
 ### API endpoints
 - **AuthController**: POST /api/v1/auth/login (login) · POST /api/v1/auth/register (register) · GET /api/v1/auth/users (getAllUsers) · DELETE /api/v1/auth/users/{username} (deleteUser)
-- **RpaController**: POST /api/v1/rpa/record/start (startRecording) · POST /api/v1/rpa/record/stop (stopRecording) · GET /api/v1/rpa/record/single-click (captureSingleClick) · POST /api/v1/rpa/templates (saveTemplate) · GET /api/v1/rpa/templates (getTemplates) · GET /api/v1/rpa/templates/all (getAllSystemTemplates) · DELETE /api/v1/rpa/templates/{id} (deleteTemplate) · GET /api/v1/rpa/agent (getAgentInfo) · GET /api/v1/rpa/whoami (whoAmI) · POST /api/v1/rpa/play/{templateName} (playTemplate) · POST /api/v1/rpa/play/batch/{templateName} (playBatchTemplate) · GET /api/v1/rpa/play/status (getPlaybackStatus) · DELETE /api/v1/rpa/play/queue/{jobId} (cancelQueuedJob) · POST /api/v1/rpa/play/pause (pausePlayback) · POST /api/v1/rpa/play/resume (resumePlayback) · POST /api/v1/rpa/play/stop (stopPlayback) · POST /api/v1/rpa/templates/{id}/dispatch/{targetUsername} (dispatchTemplate)
+- **RpaController**: POST /api/v1/rpa/record/start (startRecording) · POST /api/v1/rpa/record/stop (stopRecording) · GET /api/v1/rpa/record/single-click (captureSingleClick) · POST /api/v1/rpa/templates (saveTemplate) · GET /api/v1/rpa/templates (getTemplates) · GET /api/v1/rpa/templates/all (getAllSystemTemplates) · DELETE /api/v1/rpa/templates/{id} (deleteTemplate) · GET /api/v1/rpa/agent (getAgentInfo) · GET /api/v1/rpa/whoami (whoAmI) · POST /api/v1/rpa/play/{templateName} (playTemplate) · POST /api/v1/rpa/play/batch/{templateName} (playBatchTemplate) · GET /api/v1/rpa/play/status (getPlaybackStatus) · DELETE /api/v1/rpa/play/queue/{jobId} (cancelQueuedJob) · POST /api/v1/rpa/play/pause (pausePlayback) · GET /api/v1/rpa/play/review (getReview) · PUT /api/v1/rpa/play/review/{position} (fixStep) · POST /api/v1/rpa/play/resume (resumePlayback) · POST /api/v1/rpa/play/stop (stopPlayback) · POST /api/v1/rpa/templates/{id}/dispatch/{targetUsername} (dispatchTemplate)
 
 ### Front routes
 - pages: `/` · `/web` · `/web/dashboard` · `/web/login`
@@ -32,10 +32,7 @@ RpaAPP/
             AuthController.java [sig]
             RpaController.java [sig]
           dto/ (2 files omitted)
-          entity/
-            StepEntity.java
-            TemplateEntity.java
-            UserEntity.java
+          entity/ (3 files omitted)
           repository/ (3 files omitted)
           security/
             CustomUserDetailsService.java [sig]
@@ -44,12 +41,12 @@ RpaAPP/
             SecurityConfig.java [omitted]
           service/
             ExcelPartsCopier.java [sig]
-            ImageMatcher.java [sig]
             RecordingService.java [sig]
             RpaContextManager.java [sig]
             ScreenEye.java [sig]
             TemplateService.java [sig]
             WindowsKeyTyper.java [sig]
+            ImageMatcher.java [omitted]
             PlaybackService.java [omitted]
             RobotActionExecutor.java [omitted]
           NexusRpaApplication.java [sig]
@@ -75,9 +72,9 @@ RpaAPP/
         Dashboard.module.css [omitted]
         globals.css [omitted]
         nexus-luxe.css [omitted]
-      components/ (27 files omitted)
+      components/ (28 files omitted)
       contexts/ (1 files omitted)
-      hooks/ (2 files omitted)
+      hooks/ (3 files omitted)
       orchestrator/ (3 files omitted)
       services/
         api.ts [sig]
@@ -193,103 +190,22 @@ public class RpaController {
     @PostMapping("/play/pause")
     public ResponseEntity<String> pausePlayback() { … }
 
+    private void requireAdmin(Principal principal) { … }
+
+    @GetMapping("/play/review")
+    public ResponseEntity<ReviewDto> getReview(Principal principal) { … }
+
+    @PutMapping("/play/review/{position}")
+    public ResponseEntity<Map<String, Boolean>> fixStep(@PathVariable int position, @RequestBody StepFixDto fix, Principal principal) { … }
+
     @PostMapping("/play/resume")
-    public ResponseEntity<String> resumePlayback() { … }
+    public ResponseEntity<String> resumePlayback(@RequestParam(required = false) Integer from, @RequestParam(defaultValue = "0") int wait) { … }
 
     @PostMapping("/play/stop")
     public ResponseEntity<String> stopPlayback() { … }
 
     @PostMapping("/templates/{id}/dispatch/{targetUsername}")
     public ResponseEntity<String> dispatchTemplate(@PathVariable Long id, @PathVariable String targetUsername) { … }
-}
-```
-
-### RPA/src/main/java/com/nexus/RPA/entity/StepEntity.java
-```java
-@Entity
-@Table(name = "steps")
-@Data
-@NoArgsConstructor
-@AllArgsConstructor
-public class StepEntity {
-
-    @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
-    private Long id;
-
-    private Integer orderIndex;
-
-    @Column(nullable = false)
-    private String type;
-
-    private Integer xCoordinate;
-    private Integer yCoordinate;
-
-    @Column(nullable = false)
-    private Double delay;
-
-    private String actionName;
-
-    @Column(length = 10000)
-    private String parameter;
-
-    @Column(columnDefinition = "text")
-    private String image;
-
-    public StepEntity copy() {
-        return new StepEntity(null, orderIndex, type, xCoordinate, yCoordinate, delay, actionName, parameter, image);
-    }
-}
-```
-
-### RPA/src/main/java/com/nexus/RPA/entity/TemplateEntity.java
-```java
-@Entity
-@Table(name = "templates")
-@Data
-@NoArgsConstructor
-@AllArgsConstructor
-public class TemplateEntity {
-
-    @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
-    private Long id;
-
-    @Column(nullable = false)
-    private String name;
-
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "user_id")
-    private UserEntity user;
-
-    @OneToMany(cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
-    @JoinColumn(name = "template_id")
-    @OrderBy("orderIndex ASC")
-    private List<StepEntity> steps = new ArrayList<>();
-}
-```
-
-### RPA/src/main/java/com/nexus/RPA/entity/UserEntity.java
-```java
-@Entity
-@Table(name = "users")
-@Data
-@NoArgsConstructor
-@AllArgsConstructor
-public class UserEntity {
-
-    @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
-    private Long id;
-
-    @Column(nullable = false, unique = true)
-    private String username;
-
-    @Column(nullable = false)
-    private String password;
-
-    @Column(nullable = false)
-    private String role;
 }
 ```
 
@@ -336,63 +252,6 @@ public class ExcelPartsCopier {
 }
 ```
 
-### RPA/src/main/java/com/nexus/RPA/service/ImageMatcher.java · signatures only
-```java
-final class ImageMatcher {
-
-    static final double MIN_SCORE = 0.85;
-    static final double MIN_CONTRAST = 6;
-
-    private static final int SCALE = 4;
-    private static final double COARSE_MIN = 0.5;
-    private static final int MAX_CANDIDATES = 60;
-    private static final int NEAR = 8;
-    private static final int TILE_W = 32, TILE_H = 16;
-    private static final double MIN_TILE_SCORE = 0.6;
-
-    record Match(int x, int y, double score) {}
-
-    static final class Grey {
-        final int w, h;
-        final float[] px;
-
-        Grey(int w, int h) { … }
-
-        static Grey of(BufferedImage img) { … }
-
-        Grey cut(int x, int y, int width, int height) { … }
-
-        Grey shrink(int ox, int oy) { … }
-    }
-
-    private static final class Pattern {
-        final int w, h;
-        final float[] centred;
-        final double mean, norm;
-
-        Pattern(Grey g) { … }
-
-        double contrast() { … }
-
-        double scoreAt(Grey s, int x, int y) { … }
-    }
-
-    static double contrast(Grey picture) { … }
-
-    static Match findNear(Grey screen, Grey picture, int x, int y) { … }
-
-    static Match find(Grey screen, Grey picture, int x, int y) { … }
-
-    private static Match best(Grey screen, Pattern p, int x, int y, int radius) { … }
-
-    static double worstTile(Grey screen, Grey picture, int x, int y) { … }
-
-    private static boolean isSame(Grey screen, Grey picture, Match m) { … }
-
-    private ImageMatcher() { … }
-}
-```
-
 ### RPA/src/main/java/com/nexus/RPA/service/RecordingService.java · signatures only
 ```java
 @Service
@@ -417,7 +276,9 @@ public class RecordingService implements NativeMouseInputListener, NativeKeyList
 
     public record ClickTarget(int x, int y, String image) {}
 
-    public RecordingService(ScreenEye eye) { … }
+    private final PlaybackService playback;
+
+    public RecordingService(ScreenEye eye, PlaybackService playback) { … }
 
     @PostConstruct
     public void init() { … }
@@ -505,6 +366,7 @@ public class RpaContextManager {
 public class ScreenEye {
 
     static final int WIDTH = 160, HEIGHT = 64;
+    private static final int VIEW_WIDTH = 480, VIEW_HEIGHT = 240;
     private static final int KEPT_FAILURES = 10;
 
     private Robot robot;
@@ -514,6 +376,10 @@ public class ScreenEye {
     private static Rectangle allScreens() { … }
 
     public String remember(int x, int y) { … }
+
+    public String view(int x, int y) { … }
+
+    public boolean isDisplayed(String image, int x, int y) { … }
 
     public String rememberUnderMouse(int x, int y) { … }
 
@@ -552,6 +418,9 @@ public class TemplateService {
 
     @Transactional
     public int saveImages(Map<Long, String> imagesByStepId) { … }
+
+    @Transactional
+    public boolean updateStep(StepDto dto) { … }
 
     private TemplateDto convertToDto(TemplateEntity entity) { … }
 
@@ -774,7 +643,7 @@ export const setExactTiming = (exact: boolean) => localStorage.setItem(KEY, exac
 ### nexus-rpa-ui/src/services/webApi.ts · signatures only
 ```ts
 import axios from "axios";
-import { Template, PlaybackStatus, PlayTriggerResponse } from "../types";
+import { Template, PlaybackStatus, PlayTriggerResponse, Review, StepFix } from "../types";
 import { isExactTiming } from "./runSettings";
 
 const getServerApiUrl = (): string => { … };
@@ -825,7 +694,11 @@ export const webApi = {
 
   pausePlayback: async (): Promise<void> => { … },
 
-  resumePlayback: async (): Promise<void> => { … },
+  resumePlayback: async (from?: number): Promise<void> => { … },
+
+  getReview: async (): Promise<Review> => { … },
+
+  fixStep: async (position: number, fix: StepFix): Promise<boolean> => { … },
 
   stopPlayback: async (): Promise<void> => { … },
 };
@@ -872,6 +745,38 @@ export interface PlayTriggerResponse {
   estimatedWaitSeconds: number;
 }
 
+export type StepVerdict =
+  | "FOUND" | "MOVED" | "NOT_SEEN" | "LEARNED" | "SAME" | "CHANGED" | "NO_PICTURE"
+  | "DONE" | "DISPLAYED" | "NOT_DISPLAYED" | "FAILED" | "CORRECTED";
+
+export interface ReviewStep {
+  position: number;
+  templateName: string | null;
+  stepNumber: number;
+  type: string;
+  actionName: string | null;
+  description: string;
+  xCoordinate: number | null;
+  yCoordinate: number | null;
+  hasImage: boolean;
+  verdict: StepVerdict;
+  view: string | null;
+}
+
+export interface Review {
+  ready: boolean;
+  learning: boolean;
+  done: ReviewStep | null;
+  next: ReviewStep | null;
+}
+
+export interface StepFix {
+  xCoordinate?: number;
+  yCoordinate?: number;
+  image?: string;
+  parameter?: string;
+}
+
 export interface PlaybackStatus {
   playing: boolean;
   paused: boolean;
@@ -899,4 +804,4 @@ fn main() {
 }
 ```
 ## Not included
-- omitted (budget): 78 files — see `[omitted]` in Structure
+- omitted (budget): 84 files — see `[omitted]` in Structure
