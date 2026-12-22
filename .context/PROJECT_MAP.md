@@ -1,11 +1,11 @@
 # Project: RpaAPP
-_llm_extractor v3.0 · 2026-12-22 12:36 · 21 files · ~7,119 tokens_
+_llm_extractor v3.0 · 2026-12-22 14:48 · 24 files · ~8,380 tokens_
 
 > **How to read:** comments and import/using/package lines are stripped; files marked `[sig]` show signatures only: `{ … }` / `...` = body omitted; `[omitted]` = exists in the project but left out (token budget); `***` = redacted secret.
 
 ## Overview
 **Stack:** Next.js 16, React 19, Tailwind, TypeScript, Framer Motion, Axios
-**Files:** tsx 32, java 26, ts 9, css 7, json 4, yaml 3, rust 3, md 2, dockerfile 2, js 2, xml 1, properties 1, toml 1
+**Files:** tsx 34, java 32, ts 10, css 7, json 4, yaml 3, rust 3, md 2, dockerfile 2, js 2, xml 1, properties 1, toml 1
 **Manifests:**
 - `nexus-rpa-ui/package.json` — scripts: dev=`next dev -p 3644` | build=`next build` | build:desktop=`cross-env NEXUS_TARGET=desktop next build` | start=`next start -p 3644` | lint=`eslint` | tauri=`tauri` | desktop:dev=`tauri dev` | desktop:build=`tauri build` · deps: @tauri-apps/api@2.12.1, @tauri-apps/plugin-dialog@2.8.1, @tauri-apps/plugin-fs@2.6.0, axios@1.20.0, framer-motion@14.0.0, lucide-react@1.52.0, next@16.3.8, react@19.2.8, react-dom@19.2.8 · devDeps: @tailwindcss/postcss, @tauri-apps/cli, @types/node, @types/react, @types/react-dom, cross-env, eslint, eslint-config-next, tailwindcss, typescript
 
@@ -36,22 +36,25 @@ RpaAPP/
             StepEntity.java
             TemplateEntity.java
             UserEntity.java
-          repository/ (2 files omitted)
+          repository/ (3 files omitted)
           security/
             CustomUserDetailsService.java [sig]
             JwtAuthFilter.java [omitted]
             JwtUtil.java [omitted]
             SecurityConfig.java [omitted]
           service/
+            ExcelPartsCopier.java [sig]
+            ImageMatcher.java [sig]
             RecordingService.java [sig]
-            RobotActionExecutor.java [sig]
             RpaContextManager.java [sig]
+            ScreenEye.java [sig]
             TemplateService.java [sig]
             WindowsKeyTyper.java [sig]
             PlaybackService.java [omitted]
+            RobotActionExecutor.java [omitted]
           NexusRpaApplication.java [sig]
         resources/ (2 files omitted)
-      test/java/com/nexus/RPA/ (4 files omitted)
+      test/java/com/nexus/RPA/ (6 files omitted)
     pom.xml [omitted]
   nexus-rpa-ui/
     src-tauri/
@@ -72,12 +75,13 @@ RpaAPP/
         Dashboard.module.css [omitted]
         globals.css [omitted]
         nexus-luxe.css [omitted]
-      components/ (25 files omitted)
+      components/ (27 files omitted)
       contexts/ (1 files omitted)
       hooks/ (2 files omitted)
       orchestrator/ (3 files omitted)
       services/
         api.ts [sig]
+        indicators.ts [sig]
         runSettings.ts
         webApi.ts [sig]
       types/
@@ -151,7 +155,7 @@ public class RpaController {
     public ResponseEntity<List<StepDto>> stopRecording() { … }
 
     @GetMapping("/record/single-click")
-    public ResponseEntity<Map<String, Integer>> captureSingleClick() throws ExecutionException, InterruptedException { … }
+    public ResponseEntity<RecordingService.ClickTarget> captureSingleClick() throws ExecutionException, InterruptedException { … }
 
     @PostMapping("/templates")
     public ResponseEntity<TemplateDto> saveTemplate(@RequestBody TemplateDto templateDto, Principal principal) { … }
@@ -174,6 +178,7 @@ public class RpaController {
     @PostMapping("/play/{templateName}")
     public ResponseEntity<PlayTriggerResponseDto> playTemplate(@PathVariable String templateName,
                                                                @RequestParam(defaultValue = "false") boolean exactTiming,
+                                                               @RequestParam(defaultValue = "false") boolean learn,
                                                                Principal principal) { … }
 
     @PostMapping("/play/batch/{templateName}")
@@ -227,6 +232,13 @@ public class StepEntity {
 
     @Column(length = 10000)
     private String parameter;
+
+    @Column(columnDefinition = "text")
+    private String image;
+
+    public StepEntity copy() {
+        return new StepEntity(null, orderIndex, type, xCoordinate, yCoordinate, delay, actionName, parameter, image);
+    }
 }
 ```
 
@@ -295,6 +307,92 @@ public class CustomUserDetailsService implements UserDetailsService {
 }
 ```
 
+### RPA/src/main/java/com/nexus/RPA/service/ExcelPartsCopier.java · signatures only
+```java
+@Component
+public class ExcelPartsCopier {
+
+    static final int EXCEL_MAX_ROWS = 1_048_576;
+    private static final int ATTEMPTS = 2;
+
+    private final RobotActionExecutor robot;
+    private final RpaContextManager context;
+
+    public ExcelPartsCopier(RobotActionExecutor robot, RpaContextManager context) { … }
+
+    public int copy(String destination, int rowsPerPart, boolean stopOnHashes, BooleanSupplier keepGoing, IntConsumer progress) throws IOException { … }
+
+    private int copyTo(Path file, int rowsPerPart, boolean stopOnHashes, BooleanSupplier keepGoing, IntConsumer progress) throws IOException { … }
+
+    private List<List<String>> readPart(int from, int to, List<String> expectedFirst, BooleanSupplier keepGoing) { … }
+
+    private static int filled(List<String> row) { … }
+
+    static String toCsv(List<String> row) { … }
+
+    static List<List<String>> parse(String text) { … }
+
+    private static int closingQuote(String t, int from) { … }
+}
+```
+
+### RPA/src/main/java/com/nexus/RPA/service/ImageMatcher.java · signatures only
+```java
+final class ImageMatcher {
+
+    static final double MIN_SCORE = 0.85;
+    static final double MIN_CONTRAST = 6;
+
+    private static final int SCALE = 4;
+    private static final double COARSE_MIN = 0.5;
+    private static final int MAX_CANDIDATES = 60;
+    private static final int NEAR = 8;
+    private static final int TILE_W = 32, TILE_H = 16;
+    private static final double MIN_TILE_SCORE = 0.6;
+
+    record Match(int x, int y, double score) {}
+
+    static final class Grey {
+        final int w, h;
+        final float[] px;
+
+        Grey(int w, int h) { … }
+
+        static Grey of(BufferedImage img) { … }
+
+        Grey cut(int x, int y, int width, int height) { … }
+
+        Grey shrink(int ox, int oy) { … }
+    }
+
+    private static final class Pattern {
+        final int w, h;
+        final float[] centred;
+        final double mean, norm;
+
+        Pattern(Grey g) { … }
+
+        double contrast() { … }
+
+        double scoreAt(Grey s, int x, int y) { … }
+    }
+
+    static double contrast(Grey picture) { … }
+
+    static Match findNear(Grey screen, Grey picture, int x, int y) { … }
+
+    static Match find(Grey screen, Grey picture, int x, int y) { … }
+
+    private static Match best(Grey screen, Pattern p, int x, int y, int radius) { … }
+
+    static double worstTile(Grey screen, Grey picture, int x, int y) { … }
+
+    private static boolean isSame(Grey screen, Grey picture, Match m) { … }
+
+    private ImageMatcher() { … }
+}
+```
+
 ### RPA/src/main/java/com/nexus/RPA/service/RecordingService.java · signatures only
 ```java
 @Service
@@ -312,7 +410,14 @@ public class RecordingService implements NativeMouseInputListener, NativeKeyList
     private boolean shiftPressed = false;
 
     private boolean isSingleClickCapture = false;
-    private CompletableFuture<Point> singleClickFuture;
+    private CompletableFuture<ClickTarget> singleClickFuture;
+
+    private final ScreenEye eye;
+    private String pressedImage;
+
+    public record ClickTarget(int x, int y, String image) {}
+
+    public RecordingService(ScreenEye eye) { … }
 
     @PostConstruct
     public void init() { … }
@@ -320,13 +425,16 @@ public class RecordingService implements NativeMouseInputListener, NativeKeyList
     @PreDestroy
     public void cleanup() { … }
 
-    public CompletableFuture<Point> captureSingleClick() { … }
+    public CompletableFuture<ClickTarget> captureSingleClick() { … }
 
     public void startRecording() { … }
 
     public List<StepDto> stopRecording() { … }
 
     private void flushTextBuffer() { … }
+
+    @Override
+    public void nativeMousePressed(NativeMouseEvent e) { … }
 
     @Override
     public void nativeMouseClicked(NativeMouseEvent e) { … }
@@ -343,53 +451,6 @@ public class RecordingService implements NativeMouseInputListener, NativeKeyList
 
     @Override
     public void nativeKeyTyped(NativeKeyEvent e) { … }
-}
-```
-
-### RPA/src/main/java/com/nexus/RPA/service/RobotActionExecutor.java · signatures only
-```java
-@Component
-public class RobotActionExecutor {
-
-    private Robot robot;
-    private final RpaContextManager contextManager;
-    private final WindowsKeyTyper keyTyper;
-
-    public RobotActionExecutor(RpaContextManager contextManager, WindowsKeyTyper keyTyper) { … }
-
-    public void mouseClick(int x, int y) { … }
-
-    public boolean isAvailable() { … }
-
-    public void rightClick(int x, int y) { … }
-
-    private void rightClickHere() { … }
-
-    public void doubleClick(int x, int y) { … }
-
-    private void combo(int... keys) { … }
-
-    public void typeKeyByKey(String text, BooleanSupplier keepGoing) { … }
-
-    public void pasteText(String text) { … }
-
-    public void typeKeyboardDirect(String text) { … }
-
-    public void focusWindowOS(String titleKeyword) { … }
-
-    public void focusCitrixWindow() { … }
-
-    private void activateFirst(String filter) { … }
-
-    public void forceMaximizeFrenchWindow() { … }
-
-    public void handleExcelClipboardPrompt() { … }
-
-    public void handleSmartMigLogin(String customCredentials) { … }
-
-    public boolean executeSpecialAction(String actionName) { … }
-
-    private void sleep(long ms) { … }
 }
 ```
 
@@ -424,11 +485,47 @@ public class RpaContextManager {
 
     public void ensureClipboardCleared() { … }
 
+    public boolean clearClipboard() { … }
+
+    private String readClipboard() { … }
+
+    public boolean awaitClipboard(Predicate<String> accepted, int seconds, BooleanSupplier keepGoing) { … }
+
     public String safeGetClipboardData() { … }
 
     public boolean saveClipboardToFile(String folderPath, String customFileName) { … }
 
     public void detectLatestFileInDirectory(String folderPath) { … }
+}
+```
+
+### RPA/src/main/java/com/nexus/RPA/service/ScreenEye.java · signatures only
+```java
+@Component
+public class ScreenEye {
+
+    static final int WIDTH = 160, HEIGHT = 64;
+    private static final int KEPT_FAILURES = 10;
+
+    private Robot robot;
+
+    public ScreenEye() { … }
+
+    private static Rectangle allScreens() { … }
+
+    public String remember(int x, int y) { … }
+
+    public String rememberUnderMouse(int x, int y) { … }
+
+    public boolean looksLike(String image, int x, int y) { … }
+
+    public Point waitFor(String image, int x, int y, double seconds, BooleanSupplier keepGoing) { … }
+
+    public String saveFailure() { … }
+
+    private record Picture(int dx, int dy, Grey pixels) {
+        static Picture parse(String stored) { … }
+    }
 }
 ```
 
@@ -439,8 +536,9 @@ public class TemplateService {
 
     private final TemplateRepository templateRepository;
     private final UserRepository userRepository;
+    private final StepRepository stepRepository;
 
-    public TemplateService(TemplateRepository templateRepository, UserRepository userRepository) { … }
+    public TemplateService(TemplateRepository templateRepository, UserRepository userRepository, StepRepository stepRepository) { … }
 
     @Transactional
     public TemplateDto saveTemplate(TemplateDto dto, String username) { … }
@@ -451,6 +549,9 @@ public class TemplateService {
     public List<TemplateDto> getAllSystemTemplatesForAdmin() { … }
 
     public TemplateDto getTemplateByNameAndUser(String name, String username) { … }
+
+    @Transactional
+    public int saveImages(Map<Long, String> imagesByStepId) { … }
 
     private TemplateDto convertToDto(TemplateEntity entity) { … }
 
@@ -627,6 +728,39 @@ export const rpaApi = {
 };
 ```
 
+### nexus-rpa-ui/src/services/indicators.ts · signatures only
+```ts
+import { Step } from "../types";
+import { reindex } from "../hooks/useStepList";
+
+export interface Indicator {
+  start: number;
+  end: number;
+  linkIndex: number | null;
+  motherIndex: number;
+  clickIndexes: number[];
+  macros: string[];
+}
+
+const isAction = (s: Step, name: string) => s.type === "ACTION" && s.actionName === name;
+const isMacro = (s?: Step) => !!s && s.type === "ACTION" && !!s.actionName?.startsWith("CUSTOM_PROC_");
+
+export function findIndicators(steps: Step[]): Indicator[] { … }
+
+function changeBlocks(steps: Step[], change: (blocks: Step[][]) => Step[][]): Step[] { … }
+
+export const readMother = (step: Step): { folder: string; filename: string } => { … };
+
+export const duplicateIndicator = (steps: Step[], n: number): Step[] =>
+  changeBlocks(steps, (blocks) => { … });
+
+export const removeIndicator = (steps: Step[], n: number): Step[] =>
+  changeBlocks(steps, (blocks) => blocks.filter((_, i) => i !== n));
+
+export const moveIndicator = (steps: Step[], n: number, to: number): Step[] =>
+  changeBlocks(steps, (blocks) => { … });
+```
+
 ### nexus-rpa-ui/src/services/runSettings.ts
 ```ts
 const KEY = "nexus_exact_timing";
@@ -681,7 +815,7 @@ export const webApi = {
 
   dispatchTemplate: async (templateId: number, targetUsername: string): Promise<string> => { … },
 
-  playTemplate: async (name: string): Promise<PlayTriggerResponse> => { … },
+  playTemplate: async (name: string, learn = false): Promise<PlayTriggerResponse> => { … },
 
   captureClick: async (signal: AbortSignal): Promise<{ … }> => { … },
 
@@ -707,6 +841,7 @@ export interface Step {
   delay: number;
   actionName?: string;
   parameter?: string;
+  image?: string;
 }
 
 export interface AuthResponse {
@@ -750,6 +885,7 @@ export interface PlaybackStatus {
   progressPercent: number;
   queueSize?: number;
   lastError?: string;
+  lastNotice?: string;
   queue?: QueueItem[];
 }
 ```
@@ -763,4 +899,4 @@ fn main() {
 }
 ```
 ## Not included
-- omitted (budget): 72 files — see `[omitted]` in Structure
+- omitted (budget): 78 files — see `[omitted]` in Structure
