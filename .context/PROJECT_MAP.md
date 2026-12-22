@@ -1,11 +1,11 @@
 # Project: RpaAPP
-_llm_extractor v3.0 · 2026-12-22 11:47 · 21 files · ~7,082 tokens_
+_llm_extractor v3.0 · 2026-12-22 12:36 · 21 files · ~7,119 tokens_
 
 > **How to read:** comments and import/using/package lines are stripped; files marked `[sig]` show signatures only: `{ … }` / `...` = body omitted; `[omitted]` = exists in the project but left out (token budget); `***` = redacted secret.
 
 ## Overview
 **Stack:** Next.js 16, React 19, Tailwind, TypeScript, Framer Motion, Axios
-**Files:** tsx 31, java 26, ts 8, css 7, json 4, yaml 3, rust 3, md 2, dockerfile 2, js 2, xml 1, properties 1, toml 1
+**Files:** tsx 32, java 26, ts 9, css 7, json 4, yaml 3, rust 3, md 2, dockerfile 2, js 2, xml 1, properties 1, toml 1
 **Manifests:**
 - `nexus-rpa-ui/package.json` — scripts: dev=`next dev -p 3644` | build=`next build` | build:desktop=`cross-env NEXUS_TARGET=desktop next build` | start=`next start -p 3644` | lint=`eslint` | tauri=`tauri` | desktop:dev=`tauri dev` | desktop:build=`tauri build` · deps: @tauri-apps/api@2.12.1, @tauri-apps/plugin-dialog@2.8.1, @tauri-apps/plugin-fs@2.6.0, axios@1.20.0, framer-motion@14.0.0, lucide-react@1.52.0, next@16.3.8, react@19.2.8, react-dom@19.2.8 · devDeps: @tailwindcss/postcss, @tauri-apps/cli, @types/node, @types/react, @types/react-dom, cross-env, eslint, eslint-config-next, tailwindcss, typescript
 
@@ -72,9 +72,9 @@ RpaAPP/
         Dashboard.module.css [omitted]
         globals.css [omitted]
         nexus-luxe.css [omitted]
-      components/ (24 files omitted)
+      components/ (25 files omitted)
       contexts/ (1 files omitted)
-      hooks/ (1 files omitted)
+      hooks/ (2 files omitted)
       orchestrator/ (3 files omitted)
       services/
         api.ts [sig]
@@ -594,11 +594,9 @@ import HeroSection from "../components/features/HeroSection";
 import EditorHeader from "../components/features/EditorHeader";
 import BatchModal from "../components/features/BatchModal";
 import { usePlaybackStatus } from "../hooks/usePlaybackStatus";
+import { useStepList } from "../hooks/useStepList";
 
 const formatSeconds = (sec: number) => { … };
-
-const reindex = (steps: Step[]) =>
-  steps.map((s, i) => ( … ));
 
 const MemoBackground = memo(InteractiveBackground);
 
@@ -677,11 +675,15 @@ export const webApi = {
 
   getAllSystemTemplates: async (): Promise<Template[]> => { … },
 
+  saveTemplate: async (template: Template): Promise<Template> => { … },
+
   deleteTemplate: async (id: number): Promise<void> => { … },
 
   dispatchTemplate: async (templateId: number, targetUsername: string): Promise<string> => { … },
 
   playTemplate: async (name: string): Promise<PlayTriggerResponse> => { … },
+
+  captureClick: async (signal: AbortSignal): Promise<{ … }> => { … },
 
   cancelQueuedJob: async (jobId: string): Promise<void> => { … },
 
@@ -761,4 +763,4 @@ fn main() {
 }
 ```
 ## Not included
-- omitted (budget): 70 files — see `[omitted]` in Structure
+- omitted (budget): 72 files — see `[omitted]` in Structure
